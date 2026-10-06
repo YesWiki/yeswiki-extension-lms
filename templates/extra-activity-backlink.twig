@@ -1,6 +1,3 @@
-<h3 class="dashboard-course course-back">
-    <a href="{{ url({params: {course: course,module: module} }) }}"
-       title="{{ _t('LMS_BACK_TO_PROGRESSES_DASHBOARD') }}">
-        <i class="far fa-arrow-alt-circle-left"></i> {{ _t('LMS_BACK_TO_PROGRESSES_DASHBOARD') }}
-    </a>
-</h3>
+<p class="lms-dashboard__back">
+  <a href="{{ url({params: {course: course, module: module}}) }}">{{ icon('arrow-left') }} {{ _t('LMS_BACK_TO_PROGRESSES_DASHBOARD') }}</a>
+</p>

@@ -1,80 +1,74 @@
 <?php
 
-use YesWiki\Bazar\Service\EntryManager;
+namespace YesWiki\Lms\Action;
+
 use YesWiki\Core\YesWikiAction;
-use YesWiki\Lms\Activity;
-use YesWiki\Lms\Controller\CourseController;
+use YesWiki\Kernel\Component\Category;
+use YesWiki\Kernel\Component\Component;
+use YesWiki\Kernel\Component\ProvidesComponents;
+use YesWiki\Kernel\Component\Setting;
+use YesWiki\Kernel\Performable\RegisteredAction;
+use YesWiki\Lms\Service\CourseContext;
 use YesWiki\Lms\Service\CourseManager;
-use YesWiki\Lms\Service\DateManager;
 use YesWiki\Lms\Service\LearnerManager;
 
-class CourseMenuAction extends YesWikiAction
+/** `{{coursemenu}}`: the modules of the current course, the current one unfolded into its activities. */
+class CourseMenuAction extends YesWikiAction implements RegisteredAction, ProvidesComponents
 {
-    public function run()
+    public static function performableName(): string
     {
-        $courseController = $this->getService(CourseController::class);
-        $courseManager = $this->getService(CourseManager::class);
-        $learnerManager = $this->getService(LearnerManager::class);
-        $entryManager = $this->getService(EntryManager::class);
-        $dateManager = $this->getService(DateManager::class);
-        $config = $this->wiki->config;
+        return 'coursemenu';
+    }
 
-        // the course to display
-        $course = $courseController->getContextualCourse();
-        // the consulted module to display the current activity
-        $module = $courseController->getContextualModule($course);
+    public function components(): array
+    {
+        return [
+            Component::for('coursemenu')
+                ->category(Category::Navigation)
+                ->label(_t('LMS_COURSEMENU_LABEL'))
+                ->description(_t('LMS_COURSEMENU_DESCRIPTION'))
+                ->icon('school')
+                ->settings(
+                    Setting::entry('moduledebut')->label(_t('LMS_COURSEMENU_FIRST_MODULE'))->hint(_t('LMS_COURSEMENU_FIRST_MODULE_HINT')),
+                    Setting::entry('modulefin')->label(_t('LMS_COURSEMENU_LAST_MODULE'))->hint(_t('LMS_COURSEMENU_LAST_MODULE_HINT')),
+                ),
+        ];
+    }
 
-        // display the menu only if a contextual course and module are found
-        if ($course && $module) {
-            // first module to display
-            // if not defined, or the one defined doesn't exist or isn't a module entry, the first module is by default
-            // the first of the course
-            $moduleDebutTag = !empty($this->arguments['moduledebut']) ?
-                $this->arguments['moduledebut']
-                : $course->getFirstModuleTag();
-            // last module to display
-            // if not defined, or the one defined doesn't exists or isn't a module entry, the last module is by default
-            // the last of the course
-            $moduleFinTag = !empty($this->arguments['modulefin']) ?
-                $this->arguments['modulefin']
-                : $course->getLastModuleTag();
+    public function formatArguments($arg): array
+    {
+        return [
+            'moduledebut' => trim((string)($arg['moduledebut'] ?? '')),
+            'modulefin' => trim((string)($arg['modulefin'] ?? '')),
+        ];
+    }
 
-            $modulesDisplayed = $course->getModulesBetween($moduleDebutTag, $moduleFinTag);
-
-            // if an handler is after the page tag in the wiki parameter variable, get only the tag
-            $pageTag = isset($_GET['wiki']) ?
-                strpos($_GET['wiki'], '/') ?
-                    substr($_GET['wiki'], 0, strpos($_GET['wiki'], '/'))
-                    : $_GET['wiki']
-                : null;
-
-            if (!empty($pageTag)) {
-
-                // the activity is not loaded from the manager because we don't want to requests the fields
-                // (it's an exception)
-                $activity = new Activity($config, $entryManager, $dateManager, $pageTag);
-                // if nav tabs are configurated and if the current activity is a tab activity, we refer now to the
-                // parent tab activity
-                $activity = $courseController->getParentTabActivity($activity);
-
-                // display the modules only if the current module is in the modules displayed
-                $currentModuleInModules = !empty(array_filter(
-                    $modulesDisplayed,
-                    function ($item) use ($module) {
-                        return $item->getTag() == $module->getTag();
-                    }
-                ));
-
-                if ($currentModuleInModules) {
-                    return $this->render('@lms/course-menu.twig', [
-                        'pageTag' => $activity->getTag(),
-                        'course' => $course,
-                        'module' => $module,
-                        'modulesDisplayed' => $modulesDisplayed,
-                        'learner' => $learnerManager->getLearner()
-                    ]);
-                }
-            }
+    public function run(): string
+    {
+        $context = $this->getService(CourseContext::class);
+        $course = $context->getContextualCourse();
+        $pageTag = $context->currentPageTag();
+        $module = $context->getContextualModule($course, $pageTag);
+        if ($course === null || $module === null) {
+            return '';
         }
+
+        $modulesDisplayed = $course->getModulesBetween(
+            $this->arguments['moduledebut'] ?: (string)$course->getFirstModuleTag(),
+            $this->arguments['modulefin'] ?: (string)$course->getLastModuleTag()
+        );
+        $displayed = array_filter($modulesDisplayed, fn ($item) => $item->getTag() === $module->getTag());
+        if ($displayed === []) {
+            return '';
+        }
+        $activity = $context->getParentTabActivity($this->getService(CourseManager::class)->activityByTag($pageTag));
+
+        return $this->render('@lms/course-menu.twig', [
+            'pageTag' => $activity->getTag(),
+            'course' => $course,
+            'module' => $module,
+            'modulesDisplayed' => $modulesDisplayed,
+            'learner' => $this->getService(LearnerManager::class)->getLearner(),
+        ]);
     }
 }

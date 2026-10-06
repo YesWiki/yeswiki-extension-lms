@@ -1,259 +1,155 @@
 <?php
 
+namespace YesWiki\Lms\Action;
+
 use YesWiki\Core\YesWikiAction;
+use YesWiki\Kernel\Performable\RegisteredAction;
+use YesWiki\Kernel\Service\Redirector;
+use YesWiki\Kernel\Service\UrlFormatter;
 use YesWiki\Lms\Service\CourseManager;
 use YesWiki\Lms\Service\ExtraActivityManager;
 use YesWiki\Lms\Service\LearnerManager;
+use YesWiki\Lms\Service\LmsConfig;
 
-class ExtraActivityAction extends YesWikiAction
+/** `{{extraactivity}}`: the add, edit, save, remove and delete screens of extra activities, driven by `?extra_activity_mode=`; the dashboards call it. */
+class ExtraActivityAction extends YesWikiAction implements RegisteredAction
 {
-    protected $courseManager;
-    protected $extraActivityManager;
-    protected $learnerManager;
-
-    /**
-     * format arguments property
-     * @param array $arguments
-     * @return array args
-     */
-    protected function formatArguments($arg)
+    public static function performableName(): string
     {
+        return 'extraactivity';
+    }
+
+    public function formatArguments($arg): array
+    {
+        $request = $this->getRequest();
+        $read = function (string $name) use ($request): ?string {
+            $value = $request->request->has($name) ? $request->request->get($name) : $request->query->get($name);
+
+            return is_scalar($value) && (string)$value !== '' ? (string)$value : null;
+        };
+
         return [
-            'mode' => $_REQUEST['extra_activity_mode'] ?? null,
-            'extra_activity_enabled' => $this->wiki->config['lms_config']['extra_activity_enabled'],
-            'course' => $_REQUEST['course'] ?? null,
-            'module' => $_REQUEST['module'] ?? null,
-            'tag' => $_REQUEST['tag'] ?? null,
-            'learner' => $_REQUEST['learner'] ?? null,
-            'confirm' => $_REQUEST['confirm'] ?? null,
-            'learners' => $arg['learners'] ?? [],
+            'mode' => $read('extra_activity_mode'),
+            'course' => $read('course'),
+            'module' => $read('module'),
+            'tag' => $read('tag'),
+            'learner' => $read('learner'),
+            'confirm' => $read('confirm'),
         ];
     }
 
-    /**
-     * run the controller
-     * @return string|null null if nothing to do
-     */
-    public function run(): ?string
+    public function run(): string
     {
-        if (!$this->arguments['extra_activity_enabled']) {
-            return null;
+        if (!$this->getService(LmsConfig::class)->extraActivityEnabled()) {
+            return '';
+        }
+        $current = $this->getService(LearnerManager::class)->getLearner();
+        if ($current === null || !$current->isAdmin()) {
+            return empty($this->arguments['calledBy'])
+                ? $this->render('@core/alert-message.twig', ['type' => 'danger', 'message' => htmlspecialchars(_t('ACLS_RESERVED_FOR_ADMINS') . ' (extraactivity)')])
+                : '';
         }
 
-        $this->courseManager = $this->getService(CourseManager::class);
-        $this->extraActivityManager = $this->getService(ExtraActivityManager::class);
-        $this->learnerManager = $this->getService(LearnerManager::class);
-
-        $currentLearner = $this->learnerManager->getLearner();
-        if (!$currentLearner || !$currentLearner->isAdmin()) {
-            if (empty($this->arguments['calledBy'])) {
-                // reserved only to the admins
-                return $this->render("@templates/alert-message.twig", [
-                    'type' => 'danger',
-                    'message' => _t('ACLS_RESERVED_FOR_ADMINS') . ' (extraactivity)'
-                ]);
-            } else {
-                return null;
-            }
-        }
-
-        switch ($this->arguments['mode']) {
-            case 'add':
-                return $this->edit();
-                break;
-            case 'edit':
-                $extraActivityLog = $this->extraActivityManager->getExtraActivityLog(
-                    $this->arguments['tag']
-                );
-                return $this->edit(
-                    ($extraActivityLog) ? ['extraActivityLog' => $extraActivityLog] : []
-                );
-                break;
-            case 'save':
-                return $this->save();
-                break;
-            case 'remove':
-                return $this->remove();
-                break;
-            case 'delete':
-                return $this->delete();
-                break;
-            default:
-                return null;
-        }
+        return match ($this->arguments['mode']) {
+            'add' => $this->edit(),
+            'edit' => $this->edit((string)$this->arguments['tag']),
+            'save' => $this->save(),
+            'remove' => $this->remove(),
+            'delete' => $this->delete(),
+            default => '',
+        };
     }
 
-    /**
-     * render the edit form
-     * @param array $params ['index' => 'value','other_index'=>'value'] whould be merged with default
-     * @return string html to display
-     */
-    private function edit(array $params = []): string
+    private function edit(string $tag = ''): string
     {
-        $course = $this->courseManager->getCourse($this->arguments['course']);
+        $manager = $this->getService(ExtraActivityManager::class);
+        $log = $tag !== '' ? $manager->getExtraActivityLog($tag) : null;
+        $course = $log?->getCourse() ?? $this->getService(CourseManager::class)->getCourse((string)$this->arguments['course']);
+        if ($course === null) {
+            return $this->render('@core/alert-message.twig', ['type' => 'danger', 'message' => htmlspecialchars(_t('LMS_MISSING_COURSE'))]);
+        }
         $modules = [];
         foreach ($course->getModules() as $module) {
             $modules[$module->getTag()] = $module->getTitle();
         }
-
-        // the progresses we are going to process
-        $this->progresses = $this->learnerManager->getProgressesForAllLearners($course);
+        $learnerManager = $this->getService(LearnerManager::class);
         $learners = [];
-        foreach ($this->progresses->getAllUsernames() as $username) {
-            $currentLearner = $this->learnerManager->getLearner($username);
-            $learners[$username] = $currentLearner->getFullName();
+        foreach ($learnerManager->getProgressesForAllLearners($course)->getAllUsernames() as $username) {
+            $learners[$username] = $learnerManager->getLearner($username)?->getFullName() ?? $username;
         }
 
-        return $this->render(
-            '@lms/extra-activity-form.twig',
-            array_merge([
-                'course' => $course,
-                'module' => $this->arguments['module'],
-                'modules' => $modules,
-                'learners' => $learners,
-                'debug' => isset($_GET['debug']),
-            ], $params)
-        );
+        return $this->render('@lms/extra-activity-form.twig', [
+            'course' => $course,
+            'module' => $log?->getModule()?->getTag() ?? $this->arguments['module'],
+            'modules' => $modules,
+            'learners' => $learners,
+            'extraActivityLog' => $log,
+        ]);
     }
 
-    /**
-     * render the save extraActivityLog
-     * @return string html to display
-     */
     private function save(): string
     {
+        $post = $this->getRequest()->request->all();
         try {
-            if ($this->extraActivityManager->saveExtraActivity($_POST)) {
-                $this->wiki->Redirect($this->wiki->Href(null, null, [
-                    'course' => $this->arguments['course'],
-                    'module' => $this->arguments['module']
-                ], false));
-            } else {
-                throw new Exception("");
-            }
-        } catch (Throwable $t) {
-            return $this->render(
-                    '@templates/alert-message.twig',
-                    [
-                        'type' => 'danger',
-                        'message' => _t('LMS_EXTRA_ACTIVITY_ERROR_AT_SAVE') .
-                            ($_POST['title'] ?? '!!!$_POST[\'title\'] not set!!!') . '<br>'
-                            . (($this->config['debug'] == 'yes')
-                                ? $t->getMessage() . '<br>'
-                                . 'in file:' . $t->getFile() . '<br>'
-                                . 'at line:' . $t->getLine() . '<br>'
-                                : '')
-                    ]
-                )
-                . $this->render('@lms/extra-activity-backlink.twig', [
-                    'course' => $this->arguments['course'],
-                    'module' => $this->arguments['module']
-                ]);
+            $this->getService(ExtraActivityManager::class)->saveExtraActivity($post);
+        } catch (\Throwable $t) {
+            return $this->failure(_t('LMS_EXTRA_ACTIVITY_ERROR_AT_SAVE') . ($post['title'] ?? ''), $t);
         }
+        $this->backToDashboard();
     }
 
-    /**
-     * remove a learner
-     * @return string html to display
-     */
     private function remove(): string
     {
-        if ($this->arguments['confirm'] != 'yes') {
-            return $this->render(
-                '@lms/extra-activity-confirm.twig',
-                [
-                    'message' => _t('LMS_EXTRA_ACTIVITY_REMOVE_LEARNER')
-                        . '"' . $this->arguments['learner'] . '"'
-                        . _t('LMS_EXTRA_ACTIVITY_REMOVE_LEARNER_END')
-                        . '"' . $this->arguments['tag'] . '"'
-                    ,
-                    'course' => $this->arguments['course'],
-                    'module' => $this->arguments['module'],
-                    'tag' => $this->arguments['tag'],
-                    'learner' => $this->arguments['learner'],
-                    'mode' => $this->arguments['mode'],
-                    'debug' => isset($_GET['debug']),
-                ]
-            );
-        } else {
-            try {
-                if ($this->extraActivityManager->deleteExtraActivity($this->arguments['tag'],
-                    $this->arguments['learner'])) {
-                    $this->wiki->Redirect($this->wiki->Href(null, null, [
-                        'course' => $this->arguments['course'],
-                        'module' => $this->arguments['module'],
-                        'learner' => $this->arguments['learner']
-                    ], false));
-                } else {
-                    throw new Exception("");
-                }
-            } catch (Throwable $t) {
-                return $this->render(
-                        '@templates/alert-message.twig',
-                        [
-                            'type' => 'danger',
-                            'message' => _t('LMS_EXTRA_ACTIVITY_ERROR_AT_REMOVE')
-                                . '"' . ($this->arguments['learner'] ?? '!!!$_GET[\'learner\'] not set!!!') . '"'
-                                . _t('LMS_EXTRA_ACTIVITY_REMOVE_LEARNER_END')
-                                . '"' . ($this->arguments['tag'] ?? '!!!$_GET[\'tag\'] not set!!!') . '" <br>'
-                                . (($this->config['debug'] == 'yes')
-                                    ? $t->getMessage() . '<br>'
-                                    . 'in file:' . $t->getFile() . '<br>'
-                                    . 'at line:' . $t->getLine() . '<br>'
-                                    : '')
-                        ]
-                    )
-                    . $this->render('@lms/extra-activity-backlink.twig', [
-                        'course' => $this->arguments['course'],
-                        'module' => $this->arguments['module']
-                    ]);
-            }
+        if ($this->arguments['confirm'] !== 'yes') {
+            return $this->confirm(_t('LMS_EXTRA_ACTIVITY_REMOVE_LEARNER') . '"' . $this->arguments['learner'] . '"' . _t('LMS_EXTRA_ACTIVITY_REMOVE_LEARNER_END') . '"' . $this->arguments['tag'] . '"');
         }
+        try {
+            $this->getService(ExtraActivityManager::class)->deleteExtraActivity((string)$this->arguments['tag'], (string)$this->arguments['learner']);
+        } catch (\Throwable $t) {
+            return $this->failure(_t('LMS_EXTRA_ACTIVITY_ERROR_AT_REMOVE') . '"' . $this->arguments['learner'] . '"' . _t('LMS_EXTRA_ACTIVITY_REMOVE_LEARNER_END') . '"' . $this->arguments['tag'] . '"', $t);
+        }
+        $this->backToDashboard(['learner' => $this->arguments['learner']]);
     }
 
     private function delete(): string
     {
-        if ($this->arguments['confirm'] != 'yes') {
-            return $this->render(
-                '@lms/extra-activity-confirm.twig',
-                [
-                    'message' => _t('LMS_EXTRA_ACTIVITY_DELETE') . '"' . $this->arguments['tag'] . '"',
-                    'course' => $this->arguments['course'],
-                    'module' => $this->arguments['module'],
-                    'tag' => $this->arguments['tag'],
-                    'mode' => $this->arguments['mode'],
-                    'debug' => isset($_GET['debug']),
-                ]
-            );
-        } else {
-            try {
-                if ($this->extraActivityManager->deleteExtraActivity($this->arguments['tag'])) {
-                    $this->wiki->Redirect($this->wiki->Href(null, null, [
-                        'course' => $this->arguments['course'],
-                        'module' => $this->arguments['module']
-                    ], false));
-                } else {
-                    throw new Exception("");
-                }
-            } catch (Throwable $t) {
-                return $this->render(
-                        '@templates/alert-message.twig',
-                        [
-                            'type' => 'danger',
-                            'message' => _t('LMS_EXTRA_ACTIVITY_ERROR_AT_DELETE') .
-                                ($this->arguments['tag'] ?? '!!!$_GET[\'tag\'] not set!!!') . '<br>'
-                                . (($this->config['debug'] == 'yes')
-                                    ? $t->getMessage() . '<br>'
-                                    . 'in file:' . $t->getFile() . '<br>'
-                                    . 'at line:' . $t->getLine() . '<br>'
-                                    : '')
-                        ]
-                    )
-                    . $this->render('@lms/extra-activity-backlink.twig', [
-                        'course' => $this->arguments['course'],
-                        'module' => $this->arguments['module']
-                    ]);
-            }
+        if ($this->arguments['confirm'] !== 'yes') {
+            return $this->confirm(_t('LMS_EXTRA_ACTIVITY_DELETE_CONFIRM') . '"' . $this->arguments['tag'] . '"');
         }
+        try {
+            $this->getService(ExtraActivityManager::class)->deleteExtraActivity((string)$this->arguments['tag']);
+        } catch (\Throwable $t) {
+            return $this->failure(_t('LMS_EXTRA_ACTIVITY_ERROR_AT_DELETE') . $this->arguments['tag'], $t);
+        }
+        $this->backToDashboard();
+    }
+
+    private function confirm(string $message): string
+    {
+        return $this->render('@lms/extra-activity-confirm.twig', [
+            'message' => $message,
+            'course' => $this->arguments['course'],
+            'module' => $this->arguments['module'],
+            'tag' => $this->arguments['tag'],
+            'learner' => $this->arguments['learner'],
+            'mode' => $this->arguments['mode'],
+        ]);
+    }
+
+    private function failure(string $message, \Throwable $t): string
+    {
+        $debug = ($this->params->has('debug') ? $this->params->get('debug') : '') === 'yes' ? '<br>' . htmlspecialchars($t->getMessage()) : '';
+
+        return $this->render('@core/alert-message.twig', ['type' => 'danger', 'message' => htmlspecialchars($message) . $debug])
+            . $this->render('@lms/extra-activity-backlink.twig', ['course' => $this->arguments['course'], 'module' => $this->arguments['module']]);
+    }
+
+    /** @param array<string, ?string> $extra */
+    private function backToDashboard(array $extra = []): never
+    {
+        $this->getService(Redirector::class)->redirect($this->getService(UrlFormatter::class)->href('', '', array_filter([
+            'course' => $this->arguments['course'],
+            'module' => $this->arguments['module'],
+        ] + $extra), false));
     }
 }

@@ -1,13 +1,19 @@
 {
-  "bn_id_nature": "{{formModuleId}}",
-  "bn_label_nature": "LMS Module",
-  "bn_description": "Module (enchaînement d'activités) utilisé pour le module d'apprentissage en ligne",
-  "bn_condition": "",
-  "bn_sem_context": "",
-  "bn_sem_type": "",
-  "bn_sem_use_template": "1",
-  "bn_template": "texte***bf_titre***Titre du module***255***255*** *** ***text***1*** *** *** *** *** *** ***\r\ntextelong***bf_description***Description***80***4*** *** ***wiki***0*** *** *** *** *** *** ***\r\nimage***bf_image***Image***300***300***600***600***left***0*** ***\r\njour***bf_date_ouverture***Date d'ouverture*** *** *** *** *** ***0*** ***Les apprenants pourront accéder au module qu'à partir de cette date*** * *** * *** *** *** ***\r\nliste***listeListeOuinonLmsbf_actif***Activé*** *** ***oui***bf_actif*** ***0*** ***Vous pouvez fermer le module afin d'interdire l'accès aux apprenants. Ce paramétrage est prioritaire sur « Date d'ouverture ».*** * *** * *** *** *** ***\r\ncheckboxfiche***{{formActivityId}}***Activités*** *** *** ***checkboxfiche1201bf_activites***dragndrop***0*** ***L'ordre des activités définit la séquence d'apprentissage du module*** *** *** *** ***\r\nnavigationmodule***bf_navigation*** *** *** *** *** *** *** *** ***\r\nacls*** + ***@admins***comments-closed*** *** *** *** *** *** ***",
-  "bn_ce_i18n": "fr-FR",
-  "bn_only_one_entry": "N",
-  "bn_only_one_entry_message": ""
+  "id": "{{formModuleId}}",
+  "lang": "fr-FR",
+  "label": "LMS Module",
+  "description": "Module (enchaînement d'activités) utilisé pour le module d'apprentissage en ligne",
+  "template": [
+    {"type": "texte", "name": "bf_titre", "label": "Titre du module", "size": "255", "max_chars": "255", "sub_type": "text", "required": "1"},
+    {"type": "textelong", "name": "bf_description", "label": "Description", "size": "80", "num_rows": "4", "syntax": "wiki", "required": "0"},
+    {"type": "image", "name": "bf_image", "label": "Image", "thumbnail_height": "300", "thumbnail_width": "300", "image_height": "600", "image_width": "600", "image_class": "left", "required": "0"},
+    {"type": "jour", "name": "bf_date_ouverture", "label": "Date d'ouverture", "required": "0", "hint": "Les apprenants pourront accéder au module qu'à partir de cette date", "read_access": "*", "write_access": "*"},
+    {"type": "liste", "linked_object": "ListeOuiNonLms", "name": "bf_actif", "label": "Activé", "default": "oui", "required": "0", "hint": "Vous pouvez fermer le module afin d'interdire l'accès aux apprenants. Ce paramétrage est prioritaire sur « Date d'ouverture ».", "read_access": "*", "write_access": "*"},
+    {"type": "checkboxfiche", "linked_object": "{{formActivityId}}", "name": "bf_activites", "label": "Activités", "display_method": "dragndrop", "required": "0", "hint": "L'ordre des activités définit la séquence d'apprentissage du module"},
+    {"type": "navigationmodule", "name": "bf_navigation"}
+  ],
+  "entry_title_template": "{{bf_titre}}",
+  "entry_read_access": "+",
+  "entry_write_access": "@admins",
+  "entry_comment_access": "comments-closed"
 }

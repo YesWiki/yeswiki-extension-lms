@@ -3,67 +3,61 @@
 namespace YesWiki\Lms\Field;
 
 use Psr\Container\ContainerInterface;
-use YesWiki\Bazar\Field\BazarField;
-use YesWiki\Lms\Controller\CourseController;
+use YesWiki\Content\Field\BazarField;
+use YesWiki\Content\Field\ContributesNoSearchableText;
+use YesWiki\Lms\Service\CourseContext;
 use YesWiki\Lms\Service\LearnerManager;
 
+/** A field that stores nothing and draws course navigation around the entry it is shown in. */
 abstract class LmsField extends BazarField
 {
-    /**
-     * Display the 'Précédent', 'Suivant' and 'Fait !' buttons which permits to a learner to navigate in an activity or module page
-     */
+    use ContributesNoSearchableText;
 
-    protected $courseController;
-    protected $learnerManager;
-    protected $moduleModal;
+    protected CourseContext $courseContext;
+    protected LearnerManager $learnerManager;
+    protected bool $moduleModal = false;
 
     public function __construct(array $values, ContainerInterface $services)
     {
         parent::__construct($values, $services);
 
-        $this->courseController = $services->get(CourseController::class);
+        $this->label = null;
+        $this->courseContext = $services->get(CourseContext::class);
         $this->learnerManager = $services->get(LearnerManager::class);
-        $this->moduleModal = null;
     }
 
+    /** @param array<string, mixed>|null $entry */
     protected function getCurrentTag($entry): ?string
     {
-        // the tag of the current activity page
-        return !empty($entry['id_fiche']) ? $entry['id_fiche'] : null;
+        $tag = $entry['tag'] ?? null;
+
+        return is_string($tag) && $tag !== '' ? $tag : null;
     }
 
     protected function renderInput($entry)
     {
-        // No input need to be displayed for this example field
-        return "";
+        return '';
     }
 
-    // Format input values before save
     public function formatValuesBeforeSave($entry)
     {
-        return [] ;
+        return [];
     }
-
 
     protected function getValue($entry)
     {
         return null;
     }
 
-    public function getModuleModal()
+    public function getModuleModal(): bool
     {
         return $this->moduleModal;
     }
 
-    // change return of this method to keep compatible with php 7.3 (mixed is not managed)
+    /** @return array<string, mixed> */
     #[\ReturnTypeWillChange]
     public function jsonSerialize()
     {
-        return array_merge(
-            parent::jsonSerialize(),
-            [
-                'moduleModal' => $this->getModuleModal()
-            ]
-        );
+        return array_merge(parent::jsonSerialize(), ['moduleModal' => $this->moduleModal]);
     }
 }

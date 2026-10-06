@@ -1,15 +1,26 @@
 {
     "name": "yeswiki/extension-lms",
     "type": "yeswiki-extension",
+    "description": "Turns YesWiki into a learning platform: courses, modules and activities, learner progress, quizzes and dashboards",
+    "license": "AGPL-3.0-or-later",
     "require": {
-        "php": "^8.2"
+        "php": ">=8.3"
     },
     "config": {
         "optimize-autoloader": true,
-        "platform": {
-            "php": "8.2.0"
-        },
-        "platform-check": true,
         "sort-packages": true
+    },
+    "extra": {
+        "yeswiki": {
+            "label": {
+                "fr": "Plateforme d'apprentissage (LMS)",
+                "en": "Learning platform (LMS)"
+            },
+            "description": {
+                "fr": "Fait de YesWiki une plateforme d'apprentissage : parcours, modules et activités, suivi de la progression des apprenant·es, quiz et tableaux de bord.",
+                "en": "Turns YesWiki into a learning platform: courses, modules and activities, learner progress, quizzes and dashboards."
+            },
+            "requires-extensions": []
+        }
     }
 }

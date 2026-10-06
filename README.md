@@ -5,7 +5,7 @@
 
 ## English
 
-[YesWiki](https://yeswiki.net/) extension. Turns YesWiki into a learning management system.
+[YesWiki](https://yeswiki.net/) extension. Turns YesWiki into a learning platform: courses made of modules, modules made of activities, learner progress, quizzes and dashboards.
 
 ### Authors
 
@@ -13,11 +13,11 @@
 
 ### Install
 
-In page `GererMisesAJour` on your YesWiki website, search extension `lms` and install it.
+On your wiki's `/admin/updates` screen, install the `lms` extension: installing it switches it on. From a shell: `./yeswicli extension:enable lms`, then `./yeswicli migrate` to create its forms and pages. Version `5.x` is for YesWiki Ectoplasme, `4.x` for Doryphore.
 
 ### Usage
 
-Usage help is described in `http://example.com/?doc/#tools/lms/en/README.md` (replacing `http://example.com/?` by the `baseUrl` of your wiki). The same file can be found also here : https://github.com/YesWiki/yeswiki-extension-lms/blob/doryphore/docs/en/README.md
+Usage help is on your wiki's `/doc` page once the extension is on, and here: https://github.com/YesWiki/yeswiki-extension-lms/blob/ectoplasme/docs/en/README.md
 
 ### Warranty
 
@@ -28,7 +28,7 @@ Developpers of this extension can not be responsible of consequences of the usag
 
 ## Français
 
-Extension [YesWiki](https://yeswiki.net/). Permet d'utiliser YesWiki comme plateforme d'apprentissage.
+Extension [YesWiki](https://yeswiki.net/). Fait de YesWiki une plateforme d'apprentissage : des parcours faits de modules, des modules faits d'activités, le suivi des apprenant·es, des quiz et des tableaux de bord.
 
 ### Auteurs
 
@@ -36,11 +36,11 @@ Extension [YesWiki](https://yeswiki.net/). Permet d'utiliser YesWiki comme plate
 
 ### Installation
 
-Dans la page `GererMisesAJour` de votre YesWiki, recherchez l'extension `lms` et installez-la.
+Sur l'écran `/admin/updates` de votre wiki, installez l'extension `lms` : l'installer l'active. En ligne de commande : `./yeswicli extension:enable lms`, puis `./yeswicli migrate` pour créer ses formulaires et ses pages. La version `5.x` est pour YesWiki Ectoplasme, la `4.x` pour Doryphore.
 
 ### Utilisation
 
-L'aide sur l'utilisation peut être trouvée sur `http://example.com/?doc/#tools/lms/fr/README.md` (en remplaçant `http://example.com/?` par `baseUrl` de votre wiki). Le même fichier peut aussi être trouvé ici : https://github.com/YesWiki/yeswiki-extension-lms/blob/doryphore/docs/fr/README.md
+L'aide est sur la page `/doc` de votre wiki une fois l'extension activée, et ici : https://github.com/YesWiki/yeswiki-extension-lms/blob/ectoplasme/docs/fr/README.md
 
 ### Garantie
 

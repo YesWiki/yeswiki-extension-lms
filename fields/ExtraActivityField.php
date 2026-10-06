@@ -2,167 +2,119 @@
 
 namespace YesWiki\Lms\Field;
 
-use Field;
-
 use Psr\Container\ContainerInterface;
-use YesWiki\Core\Service\UserManager;
-use YesWiki\Bazar\Field\BazarField;
-use YesWiki\Lms\Course;
-use YesWiki\Lms\Module;
-use YesWiki\Lms\Controller\CourseController;
+use YesWiki\Content\Attribute\Field;
+use YesWiki\Content\Field\BazarField;
+use YesWiki\Content\Field\ContributesNoSearchableText;
+use YesWiki\Content\Service\FormManager;
+use YesWiki\Content\Service\FormPropertiesService;
+use YesWiki\Identity\Service\UserManager;
+use YesWiki\Lms\Entity\ExtraActivityLog;
+use YesWiki\Lms\Service\CourseContext;
 use YesWiki\Lms\Service\CourseManager;
-use YesWiki\Lms\Service\LearnerManager;
 use YesWiki\Lms\Service\ExtraActivityManager;
+use YesWiki\Lms\Service\LearnerManager;
 
-/**
- * @Field({"extraactivity"})
- */
+/** The extra activity an attendance sheet entry stands for: when, for which course, who attended. */
 #[Field(['extraactivity'])]
 class ExtraActivityField extends BazarField
 {
-    protected $courseManager;
-    protected $learnerManager;
-    protected $extraActivityManager;
-    protected $userManager;
-    protected $courseController;
+    use ContributesNoSearchableText;
+
+    private const SUFFIXES = ['start', 'end', 'course', 'module', 'registeredLearnerNames', 'tag'];
 
     public function __construct(array $values, ContainerInterface $services)
     {
         parent::__construct($values, $services);
-
-
         $this->label = null;
-        $this->default = [];
-
-        //  load managers
-        $this->courseManager = $services->get(CourseManager::class);
-        $this->learnerManager = $services->get(LearnerManager::class);
-        $this->extraActivityManager = $services->get(ExtraActivityManager::class);
-        $this->userManager = $services->get(UserManager::class);
-        $this->courseController = $services->get(CourseController::class);
+        $this->default = '';
     }
 
-    // Render the show view of the field
     protected function renderStatic($entry)
     {
-        $value = $this->getValue($entry);
-        if (!empty($value)) {
-            if ($extraActivityLog = $this->extraActivityManager->getExtraActivityLog($value)) {
-                $courseTag = $extraActivityLog->getCourse()->getTag();
-                $module = $extraActivityLog->getModule() ;
-
-                $learner = $this->learnerManager->getLearner();
-                if ($learner && $learner->isAdmin()) {
-                    $learners = [] ;
-                    foreach ($extraActivityLog->getRegisteredLearnerNames() as $userName) {
-                        if ($extractedLearner = $this->learnerManager->getLearner($userName)) {
-                            $learners[$extractedLearner->getUserName()] = $extractedLearner;
-                        }
-                    }
-                }
+        $log = $this->logOf($entry);
+        if ($log === null) {
+            return '';
+        }
+        $learner = $this->getService(LearnerManager::class)->getLearner();
+        $learners = [];
+        if ($learner !== null && $learner->isAdmin()) {
+            foreach ($log->getRegisteredLearnerNames() as $name) {
+                $learners[$name] = $this->getService(LearnerManager::class)->getLearner($name);
             }
         }
 
-        return ($extraActivityLog) ? $this->render("@lms/fields/extra-activity.twig", [
-            'extraActivityLog' => $extraActivityLog ,
-            'learners' => $learners ?? null,
-        ]) : null;
+        return $this->render('@lms/fields/extra-activity.twig', ['extraActivityLog' => $log, 'learners' => $learners]);
     }
 
     protected function renderInput($entry)
     {
-        $courseTag = $_GET['course'] ?? null;
-
-        $value = $this->getValue($entry);
-        if (!empty($value)) {
-            if ($extraActivityLog = $this->extraActivityManager->getExtraActivityLog($value)) {
-                $courseTag = $extraActivityLog->getCourse()->getTag();
-                $module = $extraActivityLog->getModule() ;
-            }
-        }
+        $log = $this->logOf($entry);
+        $course = $log?->getCourse() ?? $this->getService(CourseContext::class)->getContextualCourse();
+        $learnerManager = $this->getService(LearnerManager::class);
 
         $learners = [];
-        if (!empty($courseTag)) {
-            if ($course = $this->courseController->getContextualCourse()) {
-                // the progresses we are going to process
-                $progresses = $this->learnerManager->getProgressesForAllLearners($course);
-                // the learners for this course, we count all users which have already a progress
-                foreach ($progresses->getAllUsernames() as $user) {
-                    if ($learner = $this->learnerManager->getLearner($user)) {
-                        $learners[$learner->getUsername()] = $learner->getFullname();
-                    }
-                }
-                $modules = [];
-                foreach ($course->getModules() as $moduleFromCourse) {
-                    $modules[$moduleFromCourse->getTag()] = $moduleFromCourse->getTitle();
-                }
-            }
-        } else {
-            $courses = array_map(
-                function ($course) {
-                    return $course->getTitle();
-                },
-                $this->courseManager->getAllCourses()
-            );
-            foreach ($this->userManager->getAll() as $user) {
-                if ($learner = $this->learnerManager->getLearner($user['name'])) {
-                    $learners[$learner->getUsername()] = $learner->getFullname();
-                }
-            }
+        foreach ($this->getService(UserManager::class)->getAll() as $user) {
+            $learners[$user->getName()] = $learnerManager->getLearner($user->getName())?->getFullName() ?? $user->getName();
         }
-        return $this->render("@lms/inputs/extra-activity.twig", [
-            'courses' => $courses ?? null,
-            'course' => $course ?? null,
-            'modules' => $modules ?? null,
-            'module' => isset($module) ? $module->getTag() : null,
+        $courses = [];
+        foreach ($this->getService(CourseManager::class)->getAllCourses() as $oneCourse) {
+            $courses[$oneCourse->getTag()] = $oneCourse->getTitle();
+        }
+        $modules = [];
+        foreach ($course?->getModules() ?? [] as $module) {
+            $modules[$module->getTag()] = $module->getTitle();
+        }
+
+        return $this->render('@lms/inputs/extra-activity.twig', [
+            'courses' => $courses,
+            'course' => $course,
+            'modules' => $modules,
+            'module' => $log?->getModule()?->getTag(),
             'learners' => $learners,
-            'extraActivityLog' => $extraActivityLog ?? null,
+            'extraActivityLog' => $log,
         ]);
     }
 
-    // Format input values before save
-    public function formatValuesBeforeSave($entry)
+    public function requiresTagBeforeFormatting()
     {
-        if ($this->canEdit($entry)) {
-            $id = $this->getPropertyName();
-            // extract data
-            $data = [];
-            $data['title'] = $entry['bf_titre'] ?? null;
-            $data['relatedLink'] = $entry['id_fiche'] ?? null;
-            foreach (['bf_date_debut_evenement','bf_date_debut_evenement_allday','bf_date_debut_evenement_hour','bf_date_debut_evenement_minutes',
-                'bf_date_fin_evenement','bf_date_fin_evenement_allday','bf_date_fin_evenement_hour','bf_date_fin_evenement_minutes',
-                'course','module','registeredLearnerNames','tag'] as $key) {
-                $data[$key] =  $entry[$id . '_' . $key]  ?? null;
-            }
-
-            if ($this->extraActivityManager->saveExtraActivity($data)) {
-                $value = $this->getExtraActivityTagFromrelatedLink($data['course'], $data['module'], $data['relatedLink']);
-            }
-        } else {
-            $value = $this->getValue($entry);
-        }
-        return ((isset($value)) ? [$this->getPropertyName() => $value] : [])
-            + ['fields-to-remove' => [$this->getPropertyName()]];
+        return true;
     }
 
-    /**
-     * get tag from related link
-     * @param string $courseTag
-     * @param string|null $moduleTag
-     * @param string $tag of the related entry, saved in the relatedLink
-     * @return string|null tag of the extra-activity
-     */
-    private function getExtraActivityTagFromrelatedLink(string $courseTag, ?string $moduleTag = null, ?string $tag = null): ?string
+    public function formatValuesBeforeSave($entry)
     {
-        if ($course = $this->courseManager->getCourse($courseTag)) {
-            $module = ($moduleTag) ? $course->getModule($moduleTag) : null;
-            foreach ($this->extraActivityManager->getExtraActivityLogs($course, $module) as $extraActivityLog) {
-                if ($extraActivityLog->getRelatedLink() == $tag) {
-                    $extraActivityTag = $extraActivityLog->getTag();
-                }
-            }
+        $property = (string)$this->getPropertyName();
+        $toRemove = array_map(fn ($suffix) => $property . '_' . $suffix, self::SUFFIXES);
+        if (!$this->canEdit($entry)) {
+            $value = $this->getValue($entry);
+
+            return ($value ? [$property => $value] : []) + ['fields-to-remove' => $toRemove];
         }
 
-        return $extraActivityTag ?? null;
+        $data = ['title' => $this->titleOf($entry), 'relatedLink' => (string)($entry['tag'] ?? '')];
+        foreach (self::SUFFIXES as $suffix) {
+            $data[$suffix] = $entry[$property . '_' . $suffix] ?? null;
+        }
+        $tag = $this->getService(ExtraActivityManager::class)->saveExtraActivity($data);
+
+        return [$property => $tag, 'fields-to-remove' => $toRemove];
+    }
+
+    /** @param array<string, mixed>|null $entry */
+    private function logOf($entry): ?ExtraActivityLog
+    {
+        $value = $this->getValue($entry);
+
+        return is_string($value) && $value !== '' ? $this->getService(ExtraActivityManager::class)->getExtraActivityLog($value) : null;
+    }
+
+    /** @param array<string, mixed>|null $entry */
+    private function titleOf($entry): string
+    {
+        $form = $this->getService(FormManager::class)->getOne((string)($entry['form_id'] ?? ''));
+        $titleField = $this->getService(FormPropertiesService::class)->titleFieldName($form);
+        $title = $titleField !== null ? ($entry[$titleField] ?? null) : ($entry['title'] ?? null);
+
+        return is_scalar($title) ? trim((string)$title) : '';
     }
 }

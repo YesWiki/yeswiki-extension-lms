@@ -1,0 +1,11 @@
+{{ include_css('extensions/lms/presentation/styles/lms.css') }}
+<div class="lms-container{% if learner and learner.isAdmin %} lms-container--admin{% endif %}{% if menu is not empty %} lms-container--with-menu{% endif %}">
+  {% if menu is not empty %}
+    <input type="checkbox" id="lms-menu-toggle-{{ entry.tag }}" class="lms-menu-toggle" hidden>
+    <label for="lms-menu-toggle-{{ entry.tag }}" class="lms-menu-button yw-btn yw-btn--sm">{{ icon('menu-2') }} {{ _t('LMS_INDEX_MENU') }}</label>
+    <nav class="lms-menu" aria-label="{{ _t('LMS_INDEX_MENU') }}">{{ menu|raw }}</nav>
+  {% endif %}
+  <div class="lms-content {{ contentClass }}">
+    {% block content %}{% endblock %}
+  </div>
+</div>

@@ -1,13 +1,22 @@
 {
-  "bn_id_nature": "{{formActivityId}}",
-  "bn_label_nature": "LMS Activité",
-  "bn_description": "Activité (fiche de cours, exercice, vidéo, fiche pdf...) utilisée pour le module d'apprentissage en ligne",
-  "bn_condition": "",
-  "bn_sem_context": "",
-  "bn_sem_type": "",
-  "bn_sem_use_template": "1",
-  "bn_template": "texte***bf_titre***Titre de l'activité***255***255*** *** ***text***1*** *** *** *** *** *** ***\r\ntexte***bf_titre_affiche***Titre affiché (optionnel)*** *** *** *** ***text***0*** ***Si un titre de remplacement est renseigné, c'est ce titre qui sera affiché en début d'activité ou dans le menu*** * *** * *** *** ***\r\ntags***bf_autrices***Auteur·ice·s*** *** *** *** *** ***0*** ***Appuyer sur la touche « Entrée » pour séparer les auteur·ice·s\r\ntexte***bf_duree***Durée estimée de l'activité en minutes*** *** *** *** ***number***0*** *** *** *** *** *** ***\r\ntexte***bf_licence***Licence*** *** *** *** ***text***0*** *** *** *** *** *** ***\r\ntextelong***bf_contenu***Contenu***80***40*** *** ***wiki***1*** *** *** *** *** *** ***\r\ntags***bf_tags***Tags de description*** *** *** *** *** ***0*** ***Appuyer sur la touche « Entrée » pour séparer les mots-clés\r\nreactions***reactions*** *** *** ***oui*** *** *** *** ***\r\nnavigationactivite***bf_navigation*** *** *** *** *** *** *** *** ***\r\nacls*** + ***@admins*** + *** ***oui***bf_commentaires***1*** *** *** ***",
-  "bn_ce_i18n": "fr-FR",
-  "bn_only_one_entry": "N",
-  "bn_only_one_entry_message": ""
+  "id": "{{formActivityId}}",
+  "lang": "fr-FR",
+  "label": "LMS Activité",
+  "description": "Activité (fiche de cours, exercice, vidéo, fiche pdf...) utilisée pour le module d'apprentissage en ligne",
+  "template": [
+    {"type": "texte", "name": "bf_titre", "label": "Titre de l'activité", "size": "255", "max_chars": "255", "sub_type": "text", "required": "1"},
+    {"type": "texte", "name": "bf_titre_affiche", "label": "Titre affiché (optionnel)", "sub_type": "text", "required": "0", "hint": "Si un titre de remplacement est renseigné, c'est ce titre qui sera affiché en début d'activité ou dans le menu", "read_access": "*", "write_access": "*"},
+    {"type": "tags", "name": "bf_autrices", "label": "Auteur·ice·s", "required": "0", "hint": "Appuyer sur la touche « Entrée » pour séparer les auteur·ice·s"},
+    {"type": "texte", "name": "bf_duree", "label": "Durée estimée de l'activité en minutes", "sub_type": "number", "required": "0"},
+    {"type": "texte", "name": "bf_licence", "label": "Licence", "sub_type": "text", "required": "0"},
+    {"type": "textelong", "name": "bf_contenu", "label": "Contenu", "size": "80", "num_rows": "40", "syntax": "wiki", "required": "1"},
+    {"type": "tags", "name": "bf_tags", "label": "Tags de description", "required": "0", "hint": "Appuyer sur la touche « Entrée » pour séparer les mots-clés"},
+    {"type": "reactions", "name": "reactions", "default": "oui"},
+    {"type": "navigationactivite", "name": "bf_navigation"}
+  ],
+  "entry_title_template": "{{bf_titre}}",
+  "entry_read_access": "+",
+  "entry_write_access": "@admins",
+  "entry_comment_access": "+",
+  "entry_permit_activate_comments": true
 }

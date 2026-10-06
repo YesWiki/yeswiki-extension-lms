@@ -2,97 +2,49 @@
 
 namespace YesWiki\Lms\Field;
 
-use Field;
-
 use Psr\Container\ContainerInterface;
-use YesWiki\Lms\ModuleStatus;
-use YesWiki\Lms\Controller\CourseController;
+use YesWiki\Content\Attribute\Field;
 use YesWiki\Lms\Service\CourseManager;
 
-/**
- * @Field({"navigationmodule","modulenavigation"})
- */
-#[Field(['navigationmodule','modulenavigation'])]
+/** A module's status line and its start (or resume) button, which also records that the learner opened it. */
+#[Field(['navigationmodule', 'modulenavigation'])]
 class ModuleNavigationField extends LmsField
 {
-    /**
-     * Display the different options to navigate into a module according to module field 'Activé' and the navigation of the learner.
-     * Must be declare in the bazar form definition as followed :
-     *    'navigationmodule**bf_navigation*** *** *** *** *** *** *** *** ***'
-     * The second position value is the name of the entry field.
-     */
-
-    protected $courseController;
-    protected $courseManager;
+    protected CourseManager $courseManager;
 
     public function __construct(array $values, ContainerInterface $services)
     {
         parent::__construct($values, $services);
         $this->courseManager = $services->get(CourseManager::class);
-        $this->courseController = $services->get(CourseController::class);
-
-        // does the entry is viewed inside a modal box ? $moduleModal is true when the page was called in ajax
-        $this->moduleModal = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest';
     }
 
-    // Render the show view of the field
     protected function renderStatic($entry)
     {
-        $currentModuleTag = $this->getCurrentTag($entry);
-        if (is_null($currentModuleTag)) {
-            return "";
+        $currentTag = $this->getCurrentTag($entry);
+        if ($currentTag === null) {
+            return '';
+        }
+        $course = $this->courseContext->getContextualCourse();
+        $module = is_array($entry) && $this->courseManager->isModuleEntry($entry) ? $this->courseManager->moduleFromEntry($entry) : null;
+        if ($course === null || $module === null || !$course->hasModule($module->getTag())) {
+            return '';
         }
 
-        // the consulted course entry
-        $course = $this->courseController->getContextualCourse();
-        // the consulted module entry to display the current activity
-        // TODO check if $module = $course->getModule($currentModuleTag); is better
-        $module = $this->courseManager->getModule($currentModuleTag, $entry);
-
-        $output = '';
-        if ($course && $module) {
-            $learner = $this->learnerManager->getLearner();
-            // set canBeOpenedBy from course's module
-            if ($learner
-                && $module->isAccessibleBy($learner, $course)) {
-                // save the activity progress if not already exists for this user and activity
-                $this->learnerManager->saveModuleProgress($course, $module);
-            }
-
-            // TODO duplicate code ($courseController->renderModuleCard) : when passing to twig, mutualize it
-
-            $disabledLink = !$module->isAccessibleBy($learner, $course);
-
-            // TODO implement getNextActivity for a learner, for the moment choose the first activity of the module
-            list($nextActivityTag, $labelStart, $statusMsg) =
-                $this->courseController->getLastAccessibleActivityTagAndLabelForLearner($learner, $course, $module) ;
-
-            // End of duplicate code
-
-            // display the module next button
-            if ($currentModuleTag != $course->getLastModuleTag()) {
-                // if not the last module of the course, a link to the next module is displayed
-                $nextModule = $course->getNextModule($currentModuleTag);
-            }
-
-            // display the module previous button
-            if ($currentModuleTag != $course->getFirstModuleTag()) {
-                // if not the first module of the course, a link to the previous module is displayed
-                $previousModule = $course->getPreviousModule($currentModuleTag);
-            }
-
-            $output = $this->render("@lms/fields/module-navigation.twig", [
-                'disabledLink' => $disabledLink,
-                'statusMsg' => $statusMsg,
-                'labelStart' => $labelStart,
-                'currentModuleTag' => $currentModuleTag,
-                'course' => $course,
-                'module' => $module,
-                'nextModule' => $nextModule ?? null,
-                'previousModule' => $previousModule ?? null,
-                'nextActivityTag' => $nextActivityTag ?? $module->getTag(),
-            ]);
+        $learner = $this->learnerManager->getLearner();
+        if ($learner !== null && $module->isAccessibleBy($learner, $course)) {
+            $this->learnerManager->saveModuleProgress($course, $module);
         }
-        return $output;
+        [$nextActivityTag, $labelStart, $statusMsg] = $this->courseContext->getLastAccessibleActivityTagAndLabelForLearner($learner, $course, $module);
+
+        return $this->render('@lms/fields/module-navigation.twig', [
+            'disabledLink' => !$module->isAccessibleBy($learner, $course),
+            'statusMsg' => $statusMsg,
+            'labelStart' => $labelStart,
+            'course' => $course,
+            'module' => $module,
+            'nextModule' => $course->getNextModule($module->getTag()),
+            'previousModule' => $course->getPreviousModule($module->getTag()),
+            'nextActivityTag' => $nextActivityTag ?? $module->getTag(),
+        ]);
     }
 }

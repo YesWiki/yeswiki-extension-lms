@@ -1,147 +1,82 @@
-{% extends "@bazar/layouts/input.twig" %}
+{% extends '@core/layouts/input.twig' %}
 
-{%- block label -%}            
-    {% if field.required %}<span class="symbole_obligatoire"></span>{% endif %}
-    {% if field.hint %}
-        <img class="tooltip_aide" title="{{ field.hint|raw('html') }}" src="tools/bazar/presentation/images/aide.png" width="16" height="16" alt="image aide" />
-    {% endif %}
-    {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS') }}         
+{%- block label -%}
+  {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS') }}
 {%- endblock -%}
 
-{% set id = field.propertyName %}
-
 {% block input %}
-  {# Add javascript definition #}
-  {{ include_javascript('tools/lms/libs/lms.js') }}
-  {# Add CSS definition #}
-  {{ include_css('tools/lms/presentation/styles/lms.css') }}
-  {# Border #}
-  <div class="activity-navigation-border">
-    {# Add select #}
-    <div class="input-group mb-3">
-      <div class="input-group-prepend item-title">
-        <span class="input-group-text">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_ADD') }}</span>
-      </div>
-      <select
-        id="{{ id }}_select"
-        name="{{ id }}[select]"
-        class="form-control"
-        {% if field.required %}required{% endif %}>
-        <option value='' selected="selected">{{ _t('BAZ_CHOISIR') }}</option>
+  {{ include_css('extensions/lms/presentation/styles/lms.css') }}
+  {{ include_javascript('extensions/lms/presentation/javascript/lms.js') }}
+  {% set id = field.propertyName %}
+  <div class="lms-conditions-editor" data-lms-conditions="{{ id }}" data-value="{{ value|json_encode }}">
+    <div class="lms-conditions-editor__add">
+      <label for="{{ id }}_select">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_ADD') }}</label>
+      <select id="{{ id }}_select" class="yw-input lms-conditions-editor__select">
+        <option value="" selected>{{ _t('BAZ_CHOISIR') }}</option>
         {% for key, option in options %}
-            <option value={{ key }} onclick="activity_navigation_select(this,'{{ id }}')"
-              {% if value == key %}selected{% endif %}
-              >{{ option|raw }}</option>
+          <option value="{{ key }}">{{ option }}</option>
         {% endfor %}
       </select>
     </div>
-    <div id="{{ id }}_container">
-    </div>
-  </div>
-  <input type="hidden" name="{{ field.propertyName }}[new_values]" value="1">
-  <input type="hidden" name="{{ field.propertyName }}[id]" value="{{ id }}">
-  {# Templates for javascript #}
-  <div id="{{ id }}_reaction_needed_template_container" style="display:none !important;" class="activity-navigation-condition-container">
-    <div class="input-group mb-3">
-      <div class="input-group-prepend">
-        <span class="input-group-text">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_REACTION_NEEDED') }}</span>
-      </div>
-      <input type="hidden" name="{{ field.propertyName }}[reaction_needed]" value="1" disabled>
-      <span class="input-group-text" style="flex-grow:10;"></span>
-    </div>
-    {% block scopeBlock %}
-      <div class="input-group mb-3">
-        <div class="input-group-prepend item-title">
-          <span class="input-group-text">{{  _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_SCOPE') }}</span>
-        </div>
-        <select
-          name="{{ field.propertyName }}[scope_select]"
-          class="form-control" disabled>
-          <option value='' selected="selected">{{ _t('BAZ_CHOISIR') }}</option>
-          {% for scopeOption in scopeOptions %}
-          <option value="{{ scopeOption.course ?? '*' }}/{{ scopeOption.module ?? '*' }}"
-            onclick="activity_navigation_scopeSelect(this,'{{ field.propertyName }}')">
-            {{ scopeOption.course ?? '*' }}/{{ scopeOption.module ?? '*' }}</option>
-          {% endfor %}
-        </select>
-        <div class="input-group-append scope-list">
-          <span class="input-group-text"><i class="empty-message">{{  _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_SCOPE_EMPTY') }}</i></span>
+    <div class="lms-conditions-editor__list"></div>
+    <input type="hidden" name="{{ id }}[new_values]" value="1">
+
+    <template data-condition="reaction_needed">
+      <div class="lms-condition">
+        <div class="lms-condition__head">
+          <strong>{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_REACTION_NEEDED') }}</strong>
+          <input type="hidden" data-name="reaction_needed" value="1">
         </div>
       </div>
-    {% endblock %}
-  </div>
-  <div id="{{ id }}_quiz_passed_template_container" style="display:none !important;" class="activity-navigation-condition-container">
-    <div class="input-group mb-3">
-      <div class="input-group-prepend item-title">
-        <span class="input-group-text">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED') }}</span>
+    </template>
+    <template data-condition="quiz_passed">
+      <div class="lms-condition">
+        <div class="lms-condition__head">
+          <strong>{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED') }}</strong>
+          <input type="hidden" data-name="quiz_passed[head]" value="1">
+          <input type="text" class="yw-input" data-name="quiz_passed[quizId]" data-key="quizId" maxlength="256" placeholder="quizId {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_EMPTY') }}">
+        </div>
       </div>
-      <input type="hidden" name="{{ field.propertyName }}[quiz_passed][head]" value="1" disabled>
-      <input type="text" name="{{ field.propertyName }}[quiz_passed][quizId]"
-            value="" maxlength="256" placeholder="quizId {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_EMPTY') }}"
-            class="form-control input-xxlarge" disabled/>
-    </div>
-    {{ block('scopeBlock') }}
-  </div>
-  <div id="{{ id }}_quiz_passed_minimum_level_template_container" style="display:none !important;" class="activity-navigation-condition-container">
-    <div class="input-group mb-3">
-      <div class="input-group-prepend item-title">
-        <span class="input-group-text">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_WITH_MINIMUM_LEVEL') }}</span>
+    </template>
+    <template data-condition="quiz_passed_minimum_level">
+      <div class="lms-condition">
+        <div class="lms-condition__head">
+          <strong>{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_WITH_MINIMUM_LEVEL') }}</strong>
+          <input type="hidden" data-name="quiz_passed_minimum_level[head]" value="1">
+          <input type="text" class="yw-input" data-name="quiz_passed_minimum_level[quizId]" data-key="quizId" maxlength="256" placeholder="quizId {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_EMPTY') }}">
+          <input type="number" class="yw-input" data-name="quiz_passed_minimum_level[quiz_minimum_level]" data-key="quiz_minimum_level" min="0" max="100" placeholder="{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_LEVEL') }} (%)">
+        </div>
       </div>
-      <input type="hidden" name="{{ field.propertyName }}[quiz_passed_minimum_level][head]" value="1" disabled>
-      <input type="text" name="{{ field.propertyName }}[quiz_passed_minimum_level][quizId]"
-            value="" maxlength="256" placeholder="quizId {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_EMPTY') }}"
-            class="form-control input-xxlarge" disabled/>
-      <input type="number" name="{{ field.propertyName }}[quiz_passed_minimum_level][quiz_minimum_level]"
-            value="" maxlength="256" placeholder="{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_LEVEL') }}"
-            class="form-control input-xxlarge" disabled/>
-      <div class="input-group-append">
-        <span class="input-group-text"> (%)</span>
+    </template>
+    <template data-condition="form_filled">
+      <div class="lms-condition">
+        <div class="lms-condition__head">
+          <strong>{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_FORM_FILLED') }}</strong>
+          <input type="hidden" data-name="form_filled[head]" value="1">
+          <select class="yw-input" data-name="form_filled[formId]" data-key="formId">
+            <option value="">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_FORM') }}</option>
+            {% for key, option in formOptions %}
+              <option value="{{ key }}">{{ option }}</option>
+            {% endfor %}
+          </select>
+        </div>
       </div>
-    </div>
-    {{ block('scopeBlock') }}
-  </div>
-  <div id="{{ id }}_form_filled_template_container" style="display:none !important;" class="activity-navigation-condition-container">
-    <div class="input-group mb-3">
-      <div class="input-group-prepend item-title">
-        <span class="input-group-text">{{  _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_FORM_FILLED') 
-              ~ ' ' ~ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_FORM') ~ ':' }}</span>
+    </template>
+    <template data-part="scope">
+      <div class="lms-condition__scope">
+        <label>{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_SCOPE') }}
+          <select class="yw-input lms-condition__scope-select">
+            <option value="">{{ _t('BAZ_CHOISIR') }}</option>
+            {% for scope in scopeOptions %}
+              <option value="{{ scope.course ?? '*' }}/{{ scope.module ?? '*' }}">{{ scope.course ?? '*' }}/{{ scope.module ?? '*' }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <ul class="lms-condition__scope-list"><li class="lms-condition__scope-empty">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_SCOPE_EMPTY') }}</li></ul>
       </div>
-      <input type="hidden" name="{{ field.propertyName }}[form_filled][head]" value="1" disabled>
-      <select
-        name="{{ field.propertyName }}[form_filled][formId]"
-        class="form-control" disabled>
-        <option value='' selected="selected">{{ _t('BAZ_CHOISIR') }}</option>
-        {% for key, option in formOptions %}
-            <option value={{ key }}>{{ option|raw }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    {{ block('scopeBlock') }}
+    </template>
+    <template data-part="remove">
+      <button type="button" class="yw-btn yw-btn--danger yw-btn--sm lms-condition__remove" title="{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_REMOVE') }}">{{ icon('x') }}</button>
+    </template>
   </div>
-  <div id="{{ id }}_remove_button_template" class="input-group-append"  style="display:none !important;">
-    <button onclick="activity_navigation_remove_condition(this)"
-        type="button"
-        class="btn btn-danger btn-icon activity-navigation-btn">
-      <i class="fas fa-times"></i>
-    </button>
-  </div>
-  <input type="hidden"
-    id="{{ id }}_scope_template_container" 
-    style="display:none !important;"
-    name="{{ field.propertyName }}[scope]" value="1"
-    disabled >
-  {# Variable definition for javascripts and start definition #}
-  <script>
-    if (typeof activityNavigationInit === 'undefined'){
-      var activityNavigationInit = [];
-    }
-    activityNavigationInit.push({
-      id:'{{ id }}',
-      value:{{ value|json_encode()|raw }}
-    });
-    // if function already define, run it
-    if (typeof activity_navigation_init === 'function') {
-      activity_navigation_init(activityNavigationInit);
-    }
-  </script>
 {% endblock %}

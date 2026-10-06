@@ -3,379 +3,242 @@
 namespace YesWiki\Lms\Service;
 
 use Carbon\Carbon;
-use YesWiki\Core\Service\UserManager;
-use YesWiki\Core\Service\TripleStore;
-use YesWiki\Wiki;
-use YesWiki\Lms\Service\CourseManager;
-use YesWiki\Lms\Service\LearnerManager;
+use YesWiki\Identity\Service\UserManager;
+use YesWiki\Kernel\Service\TripleStore;
+use YesWiki\Lms\Entity\Activity;
+use YesWiki\Lms\Entity\Course;
+use YesWiki\Lms\Entity\Learner;
+use YesWiki\Lms\Entity\Module;
 
+/** Quiz results, one `lms-quiz-results` triple per attempt, read and written for the signed-in learner (or anyone, by an admin). */
 class QuizManager
 {
-    protected const LMS_TRIPLE_PROPERTY_NAME_QUIZ_RESULT =  'https://yeswiki.net/vocabulary/lms-quiz-results' ;
-    public const STATUS_LABEL =  'status' ;
-    public const RESULTS_LABEL =  'results' ;
-    public const RESULT_LABEL =  'result' ;
-    public const MESSAGE_LABEL =  'message' ;
-    public const STATUS_CODE_OK =  0 ;
-    public const STATUS_CODE_ERROR =  1 ;
-    public const STATUS_CODE_NO_RESULT =  2 ;
+    public const QUIZ_RESULT_PROPERTY = 'https://yeswiki.net/vocabulary/lms-quiz-results';
+    public const STATUS_LABEL = 'status';
+    public const RESULTS_LABEL = 'results';
+    public const RESULT_LABEL = 'result';
+    public const MESSAGE_LABEL = 'message';
+    public const STATUS_CODE_OK = 0;
+    public const STATUS_CODE_ERROR = 1;
+    public const STATUS_CODE_NO_RESULT = 2;
 
-    protected $tripleStore;
-    protected $wiki;
-    protected $courseManager;
-    protected $dateManager;
-    protected $learnerManager;
-    protected $userManager;
-
-    /**
-     * QuizManager constructor
-     *
-     * @param TripleStore $tripleStore the injected TripleStore instance
-     * @param Wiki $wiki
-     * @param CourseManager $courseManager
-     * @param DateManager $dateManager
-     * @param LearnerManager $learnerManager
-     * @param UserManager $userManager
-     */
     public function __construct(
-        TripleStore $tripleStore,
-        Wiki $wiki,
-        CourseManager $courseManager,
-        LearnerManager $learnerManager,
-        UserManager $userManager,
-        DateManager $dateManager
+        private readonly TripleStore $tripleStore,
+        private readonly CourseManager $courseManager,
+        private readonly LearnerManager $learnerManager,
+        private readonly UserManager $userManager,
+        private readonly DateManager $dateManager,
     ) {
-        $this->tripleStore = $tripleStore;
-        $this->wiki = $wiki;
-        $this->courseManager = $courseManager;
-        $this->learnerManager = $learnerManager;
-        $this->userManager = $userManager;
-        $this->dateManager = $dateManager;
     }
 
     /**
-     * method that return an array giving results for the selected quiz
-     * @param string|null $userId, id of the concerned learner, if all learners for admin or current learner
-     * @param string|null $courseId, id of the concerned course, null = all courses
-     * @param string|null $moduleId, id of the concerned module, null = all modules
-     * @param string|null $activityId, id of the concerned activity, null = all activities
-     * @param string|null $quizId, id of the concerned quiz, null = all quizzes
-     * @return array|null [self::STATUS_LABEL=>0(OK)/1(error)/2(no result),
-     *      (self::RESULTS_LABEL=>[{"learner"=>"userId", "course"=>"courseId,
-     *       "module"=>"moduleId, "activity"=>"activityId, "quizId"=>"quizId",
-     *       "log_time"=>...,"result"=>"10"},{"log_time"...}]
-     *      ,'message'=>'error message')]
+     * Results matching what is named; null narrows nothing.
+     *
+     * @return array<string, mixed>
      */
-    public function getQuizResults(
-        ?string $userId = null,
-        ?string $courseId = null,
-        ?string $moduleId = null,
-        ?string $activityId = null,
-        ?string $quizId = null
-    ): array {
-        /* check params */
+    public function getQuizResults(?string $userId = null, ?string $courseId = null, ?string $moduleId = null, ?string $activityId = null, ?string $quizId = null): array
+    {
         $data = $this->checkParams($userId, $courseId, $moduleId, $activityId, $quizId);
-        if ($data[self::STATUS_LABEL] == self::STATUS_CODE_ERROR) {
+        if ($data[self::STATUS_LABEL] === self::STATUS_CODE_ERROR) {
             return $data;
-        } else {
-            unset($data[self::STATUS_LABEL]);
         }
-        /* find results */
-        if (empty($results = $this->findResults($data))) {
-            return [self::STATUS_LABEL => self::STATUS_CODE_NO_RESULT,
-                self::MESSAGE_LABEL => 'No results'];
+        $results = $this->findResults($data);
+        if ($results === []) {
+            return [self::STATUS_LABEL => self::STATUS_CODE_NO_RESULT, self::MESSAGE_LABEL => 'No results'];
         }
 
-        return [self::STATUS_LABEL => self::STATUS_CODE_OK,
-            self::RESULTS_LABEL => $results];
+        return [self::STATUS_LABEL => self::STATUS_CODE_OK, self::RESULTS_LABEL => $results];
     }
 
-    /**
-     * method that return an array giving values checked for the selected activity quiz
-     * @param string|null $userId, id of the concerned learner
-     * @param string|null $courseId, id of the concerned course
-     * @param string|null $moduleId, id of the concerned module
-     * @param string|null $activityId, id of the concerned activity
-     * @param string|null $quizId, id of the concerned quiz
-     * @return null ['status'=>false/true,('message'=>'error message',
-     *                'course'=>$course,'module'=>$module, 'activity'=>$activity,
-     *                'learner'=>$leaner,'quizId'=>$quizId]
-     */
-    private function checkParams(
-        ?string $userId = null,
-        ?string $courseId = null,
-        ?string $moduleId = null,
-        ?string $activityId = null,
-        ?string $quizId = null
-    ): array {
-        if (!empty($courseId) && !$course = $this->courseManager->getCourse($courseId)) {
-            return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => 'Not existing {courseId}: '.$courseId];
-        }
-        if (!empty($moduleId)) {
-            if (empty($courseId)) {
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR,
-                self::MESSAGE_LABEL => '{courseId} should be defined when {moduleId} is defined !'];
-            } elseif (!$module = $course->getModule($moduleId)) {
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => '{moduleId}: '.$moduleId.' is not a module of the {courseId}: '.$courseId];
+    /** @return array<string, mixed> */
+    public function saveQuizResultForAUserAndAQuiz(?string $userId, string $courseId, string $moduleId, string $activityId, string $quizId, float $result): array
+    {
+        foreach (['courseId' => $courseId, 'moduleId' => $moduleId, 'activityId' => $activityId, 'quizId' => $quizId] as $name => $value) {
+            if ($value === '') {
+                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => '{' . $name . '} should be defined'];
             }
         }
-        if (!empty($activityId)) {
-            if (empty($courseId) || empty($moduleId)) {
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR,
-                self::MESSAGE_LABEL => '{courseId} and {moduleId} should be defined when {activityId} is defined !'];
-            } elseif (!$activity = $module->getActivity($activityId)) {
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => '{activityId}: '.$activityId.' is not an activity of the {moduleId}: '.$moduleId];
-            }
+        $data = $this->checkParams($userId, $courseId, $moduleId, $activityId, $quizId);
+        if ($data[self::STATUS_LABEL] === self::STATUS_CODE_ERROR) {
+            return $data;
+        }
+        $learner = $data['learner'] ?? $this->learnerManager->getLearner();
+        if (!$learner instanceof Learner || !$data['course'] instanceof Course || !$data['module'] instanceof Module || !$data['activity'] instanceof Activity) {
+            return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => 'You should be connected to save a result'];
         }
 
-        /* set learner from $userId */
-        $currentUser = $this->learnerManager->getLearner(); // current user
-        if (!empty($userId)) {
-            if (empty($this->userManager->getOneByName($userId)) || !$learner = $this->learnerManager->getLearner($userId)) {
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => '{$userId}: '.$userId.'is not existing !'];
-            }
-            if (!$currentUser->isAdmin() && $currentUser->getUsername() != $learner->getUsername()) {
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => 'You can not read results for other learner than you !'];
-            }
-        } elseif (!$currentUser->isAdmin()) {
-            $learner = $this->learnerManager->getLearner(); // current user
+        $code = $this->tripleStore->create(
+            $learner->getUsername(),
+            self::QUIZ_RESULT_PROPERTY,
+            (string)json_encode([
+                'course' => $data['course']->getTag(),
+                'module' => $data['module']->getTag(),
+                'activity' => $data['activity']->getTag(),
+                'quizId' => $quizId,
+                'log_time' => $this->dateManager->formatDatetime(Carbon::now()),
+                self::RESULT_LABEL => $result,
+            ]),
+            '',
+            ''
+        );
+        if ($code === 0) {
+            return [self::STATUS_LABEL => self::STATUS_CODE_OK];
         }
 
         return [
-            self::STATUS_LABEL=>self::STATUS_CODE_OK,
-            'learner'=>$learner ?? null,
-            'course'=>$course ?? null,
-            'module'=>$module ?? null,
-            'activity'=>$activity ?? null,
-            'quizId'=>$quizId ?? null,
+            self::STATUS_LABEL => self::STATUS_CODE_ERROR,
+            self::MESSAGE_LABEL => "Error when saving results: $result% for quiz '$quizId' in activity '{$data['activity']->getTag()}' for user: {$learner->getUsername()}"
+                . ($code === 3 ? ', triple already existing!' : '!'),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function deleteQuizResults(?string $userId = null, ?string $courseId = null, ?string $moduleId = null, ?string $activityId = null, ?string $quizId = null, ?string $logTime = null): array
+    {
+        $current = $this->learnerManager->getLearner();
+        if ($current === null || !$current->isAdmin()) {
+            return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => 'DELETE only authorized for admins!'];
+        }
+        $data = $this->checkParams($userId, $courseId, $moduleId, $activityId, $quizId);
+        if ($data[self::STATUS_LABEL] === self::STATUS_CODE_ERROR) {
+            return $data;
+        }
+        if (!empty($logTime)) {
+            $data['log_time'] = $logTime;
+        }
+        $results = $this->findResults($data, true);
+        if ($results === []) {
+            return [self::STATUS_LABEL => self::STATUS_CODE_NO_RESULT, self::MESSAGE_LABEL => 'No results'];
+        }
+        foreach ($results as $result) {
+            if (!$this->tripleStore->delete($result['learner'], self::QUIZ_RESULT_PROPERTY, $result['raw'], '', '')) {
+                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => "Error when deleting quiz'results for {$result['learner']}"];
+            }
+        }
+
+        return [self::STATUS_LABEL => self::STATUS_CODE_OK];
+    }
+
+    /**
+     * For each learner, course, module, activity and quiz, the best attempt only.
+     *
+     * @param list<array<string, mixed>> $results
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function keepOnlyBestResult(array $results): array
+    {
+        $best = [];
+        foreach ($results as $result) {
+            $key = implode('_', array_map(fn ($name) => (string)$result[$name], ['learner', 'course', 'module', 'activity', 'quizId']));
+            if (!isset($best[$key]) || (float)$result[self::RESULT_LABEL] > (float)$best[$key][self::RESULT_LABEL]) {
+                $best[$key] = $result;
+            }
+        }
+
+        return array_values($best);
+    }
+
+    public function hasQuizResults(?string $userId = null, ?string $courseId = null, ?string $moduleId = null, ?string $activityId = null, ?string $quizId = null): bool
+    {
+        return $this->getQuizResults($userId, $courseId, $moduleId, $activityId, $quizId)[self::STATUS_LABEL] === self::STATUS_CODE_OK;
+    }
+
+    /** @return array<string, mixed> */
+    private function checkParams(?string $userId, ?string $courseId, ?string $moduleId, ?string $activityId, ?string $quizId): array
+    {
+        $course = $module = $activity = $learner = null;
+        if (!empty($courseId) && !$course = $this->courseManager->getCourse($courseId)) {
+            return $this->error("Not existing {courseId}: $courseId");
+        }
+        if (!empty($moduleId)) {
+            if ($course === null) {
+                return $this->error('{courseId} should be defined when {moduleId} is defined !');
+            }
+            if (!$module = $course->getModule($moduleId)) {
+                return $this->error("{moduleId}: $moduleId is not a module of the {courseId}: $courseId");
+            }
+        }
+        if (!empty($activityId)) {
+            if ($module === null) {
+                return $this->error('{courseId} and {moduleId} should be defined when {activityId} is defined !');
+            }
+            if (!$activity = $module->getActivity($activityId)) {
+                return $this->error("{activityId}: $activityId is not an activity of the {moduleId}: $moduleId");
+            }
+        }
+
+        $current = $this->learnerManager->getLearner();
+        if ($current === null) {
+            return $this->error('You should be connected to read quiz results !');
+        }
+        if (!empty($userId)) {
+            if ($this->userManager->getOneByName($userId) === null) {
+                return $this->error("{userId}: $userId is not existing !");
+            }
+            $learner = $this->learnerManager->getLearner($userId);
+            if (!$current->isAdmin() && $current->getUsername() !== $userId) {
+                return $this->error('You can not read results for other learner than you !');
+            }
+        } elseif (!$current->isAdmin()) {
+            $learner = $current;
+        }
+
+        return [
+            self::STATUS_LABEL => self::STATUS_CODE_OK,
+            'learner' => $learner,
+            'course' => $course,
+            'module' => $module,
+            'activity' => $activity,
+            'quizId' => $quizId,
         ];
     }
 
     /**
-     * Method that find the results for a specific user, activity and quizId, null if not existing
-     * @param array $data ['course'=>$course,'module'=>$module, 'activity'=>$activity, 'learner'=>$leaner,'quizId'=>$quizId] ; null = all
-     * @param bool $withRaw put raw data (for deleting)
-     * @return null|array null if no result otherwise [self::STATUS_LABEL=>0(OK)/1(error)/2(no result),
-     *      (self::RESULTS_LABEL=>[{"learner"=>"userId", "course"=>"courseId,
-     *       "module"=>"moduleId, "activity"=>"activityId, "quizId"=>"quizId",
-     *       "log_time"=>...,"result"=>"10"},{"log_time"...}]
-     *      ,'message'=>'error message')]
+     * @param array<string, mixed> $data
+     *
+     * @return list<array<string, mixed>>
      */
-    private function findResults($data, bool $withRaw = false): ?array
+    private function findResults(array $data, bool $withRaw = false): array
     {
-        $like = $data['course'] ? '%"course":"' . $data['course']->getTag() . '"%' : '';
-        $like .= $data['module'] ? '%"module":"' . $data['module']->getTag() . '"%' : '';
-        $like .= $data['activity'] ? '%"activity":"' . $data['activity']->getTag() . '"%' : '';
-        $like .= $data['quizId'] ? '%"quizId":"' . $data['quizId'] . '"%' : '';
-        $like .= isset($data['log_time']) ? '%"log_time":"' . $data['log_time'] . '"%' : '';
-        $like = empty($like) ? '%' : $like ;
-        $results = $this->tripleStore->getMatching(
-            $data['learner'] ? $data['learner']->getUsername() : null,
-            self::LMS_TRIPLE_PROPERTY_NAME_QUIZ_RESULT,
-            $like,
-            '=',
-            '=',
-            'LIKE'
-        );
-        if (!$results) {
-            return null;
-        }
-        return array_map(function ($result) use ($withRaw) {
-            $values = json_decode($result['value'], true);
-            return [
-                'learner' => $result['resource'],
-                'course' => $values['course'],
-                'module' => $values['module'],
-                'activity' => $values['activity'],
-                'quizId' => $values['quizId'],
-                'log_time' => $values['log_time'],
-                self::RESULT_LABEL => $values[self::RESULT_LABEL]
-            ] + ($withRaw ? ['raw' => $result['value']] : []);
-        }, $results);
-    }
+        $learner = $data['learner'] instanceof Learner ? $data['learner']->getUsername() : null;
+        $wanted = array_filter([
+            'course' => $data['course'] instanceof Course ? $data['course']->getTag() : null,
+            'module' => $data['module'] instanceof Module ? $data['module']->getTag() : null,
+            'activity' => $data['activity'] instanceof Activity ? $data['activity']->getTag() : null,
+            'quizId' => $data['quizId'] ?: null,
+            'log_time' => $data['log_time'] ?? null,
+        ], fn ($value) => $value !== null);
+        $like = $wanted === [] ? '%' : '%' . implode('%', array_map(fn ($key, $value) => '"' . $key . '":' . json_encode($value), array_keys($wanted), $wanted)) . '%';
 
-    /**
-     * method that saves result for the selected quiz
-     * @param string|null $userId, id of the concerned learner, null if it is the current user
-     * @param string $courseId, id of the concerned course
-     * @param string $moduleId, id of the concerned module
-     * @param string $activityId, id of the concerned activity
-     * @param string $quizId, id of the concerned quiz
-     * @param float $results, results in percent
-     * @return array [self::STATUS_LABEL=>0(OK)/1(error),
-     *      ('message'=>'error message')]
-     */
-    public function saveQuizResultForAUserAndAQuiz(
-        ?string $userId,
-        string $courseId,
-        string $moduleId,
-        string $activityId,
-        string $quizId,
-        float $result
-    ): array {
-        /* check params */
-        foreach (['courseId','moduleId','activityId','quizId'] as $varName) {
-            if (empty($$varName)) {
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => '{'.$varName.'} should be defined'];
+        $results = [];
+        foreach ($this->tripleStore->getMatching($learner, self::QUIZ_RESULT_PROPERTY, $like, '=', '=', 'LIKE') as $triple) {
+            $values = json_decode((string)$triple['value'], true);
+            if (!is_array($values)) {
+                continue;
             }
-        }
-        $data = $this->checkParams($userId, $courseId, $moduleId, $activityId, $quizId);
-        if ($data[self::STATUS_LABEL] == self::STATUS_CODE_ERROR) {
-            return $data;
-        } else {
-            unset($data[self::STATUS_LABEL]);
-            $data['learner'] = $data['learner'] ?? $this->learnerManager->getLearner(); // current user
-        }
-
-        /* save result */
-        $codeStatus = $this->tripleStore->create(
-            $data['learner']->getUsername(),
-            self::LMS_TRIPLE_PROPERTY_NAME_QUIZ_RESULT,
-            json_encode(['course' => $data['course']->getTag(),
-                         'module' => $data['module']->getTag(),
-                         'activity' => $data['activity']->getTag(),
-                         'quizId' => $data['quizId'],
-                         'log_time' => $this->dateManager->formatDatetime(Carbon::now()),
-                         self::RESULT_LABEL => $result,
-                        ]),
-            '',
-            ''
-        );
-
-        switch ($codeStatus) {
-            case 0:
-                return [self::STATUS_LABEL => self::STATUS_CODE_OK];
-                break;
-            case 3:
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR,
-                    self::MESSAGE_LABEL => 'Error when saving results: '.$results.'% for quiz \''
-                        .$data['quizId'].'\' in activity \''.$data['activity']->getTag()
-                        .'\' for user: '.$data['learner']->getUsername().', triple already existing!'];
-            case 1:
-            default:
-                return [self::STATUS_LABEL => self::STATUS_CODE_ERROR,
-                    self::MESSAGE_LABEL => 'Error when saving results: '.$results.'% for quiz \''
-                        .$data['quizId'].'\' in activity \''.$data['activity']->getTag()
-                        .'\' for user: '.$data['learner']->getUsername().'!'];
-                break;
-        }
-    }
-
-
-    /**
-     * method that delete results for the selected quiz
-     * @param string|null $userId, id of the concerned learner, if all learners for admin
-     * @param string|null $courseId, id of the concerned course, null = all courses
-     * @param string|null $moduleId, id of the concerned module, null = all modules
-     * @param string|null $activityId, id of the concerned activity, null = all activities
-     * @param string|null $quizId, id of the concerned quiz, null = all quizzes
-     * @param string|null $log_time, log_time of the concerned quiz, null = all quizzes
-     * @return array|null [self::STATUS_LABEL=>0(OK)/1(error)/2(not existing)
-     *      (,'message'=>'error message')]
-     */
-    public function deleteQuizResults(
-        ?string $userId = null,
-        ?string $courseId = null,
-        ?string $moduleId = null,
-        ?string $activityId = null,
-        ?string $quizId = null,
-        ?string $log_time = null
-    ): array {
-        /* Check if admin */
-        if (!$this->learnerManager->getLearner() || !$this->learnerManager->getLearner()->isAdmin()) {
-            return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => 'DELETE only authorized for admins!'];
-        }
-
-        /* check params */
-        $data = $this->checkParams($userId, $courseId, $moduleId, $activityId, $quizId);
-        if ($data[self::STATUS_LABEL] == self::STATUS_CODE_ERROR) {
-            return $data;
-        } else {
-            unset($data[self::STATUS_LABEL]);
-        }
-        if (!empty($log_time)) {
-            $data['log_time'] = $log_time;
-        }
-        /* find results to delete */
-        if (empty($results = $this->findResults($data, true))) {
-            return [self::STATUS_LABEL => self::STATUS_CODE_NO_RESULT,
-                self::MESSAGE_LABEL => 'No results'];
-        }
-
-        if (empty($data['learner'])) {
-            /* delete without value : faster */
-            $learners = array_unique(array_map(function ($result) {
-                return $result['learner'];
-            }, $results));
-            foreach ($learners as $learner) {
-                if ($this->tripleStore->delete(
-                    $learner,
-                    self::LMS_TRIPLE_PROPERTY_NAME_QUIZ_RESULT,
-                    null,
-                    '',
-                    ''
-                ) > 0) {
-                    return [self::STATUS_LABEL => self::STATUS_CODE_ERROR,
-                    self::MESSAGE_LABEL => 'Error when deleting quiz\'results for '.$learner];
+            foreach ($wanted as $key => $value) {
+                if ((string)($values[$key] ?? '') !== (string)$value) {
+                    continue 2;
                 }
             }
-        } else {
-            foreach ($results as $result) {
-                if ($this->tripleStore->delete(
-                    $result['learner'],
-                    self::LMS_TRIPLE_PROPERTY_NAME_QUIZ_RESULT,
-                    $result['raw'],
-                    '',
-                    ''
-                ) > 0) {
-                    return [self::STATUS_LABEL => self::STATUS_CODE_ERROR,
-                    self::MESSAGE_LABEL => 'Error when deleting quiz\'results for '.$learner];
-                }
-            }
+            $results[] = [
+                'learner' => (string)$triple['resource'],
+                'course' => $values['course'] ?? '',
+                'module' => $values['module'] ?? '',
+                'activity' => $values['activity'] ?? '',
+                'quizId' => $values['quizId'] ?? '',
+                'log_time' => $values['log_time'] ?? '',
+                self::RESULT_LABEL => $values[self::RESULT_LABEL] ?? 0,
+            ] + ($withRaw ? ['raw' => (string)$triple['value']] : []);
         }
-        return [self::STATUS_LABEL => self::STATUS_CODE_OK];
+
+        return $results;
     }
 
-    /** keepOnlyBestResult
-     * @param array $results
-     * @return array $results
-     */
-    public function keepOnlyBestResult($results): array
+    /** @return array<string, mixed> */
+    private function error(string $message): array
     {
-        // create unique key
-        $results_with_unique_id = array_map(function ($result) {
-            $result['unique_id'] = $result['learner'] . '_' . $result['course'] . '_' . $result['module'] . '_' . $result['activity'] . '_' . $result['quizId'];
-            return $result;
-        }, $results);
-
-        $results_with_unique_id = array_filter($results_with_unique_id, function ($result) use ($results_with_unique_id) {
-            $currentUniqueId = $result['unique_id'];
-            $currentResult = $result['result'];
-            $higher_results_same_unique_ids = array_filter($results_with_unique_id, function ($previous_result) use ($currentUniqueId, $currentResult) {
-                return $previous_result['unique_id'] == $currentUniqueId && $previous_result['result'] > $currentResult;
-            });
-            return empty($higher_results_same_unique_ids);
-        });
-
-        return $results_with_unique_id;
-    }
-
-    /**
-     * check if a specific request as quizzes' results
-     * @param string|null $userId, id of the concerned learner, if all learners for admin or current learner
-     * @param string|null $courseId, id of the concerned course, null = all courses
-     * @param string|null $moduleId, id of the concerned module, null = all modules
-     * @param string|null $activityId, id of the concerned activity, null = all activities
-     * @param string|null $quizId, id of the concerned quiz, null = all quizzes
-     * @return bool
-     */
-    public function hasQuizResults(
-        ?string $userId = null,
-        ?string $courseId = null,
-        ?string $moduleId = null,
-        ?string $activityId = null,
-        ?string $quizId = null
-    ): bool {
-        return ($this->getQuizResults($userId, $courseId, $moduleId, $activityId, $quizId)[self::STATUS_LABEL] == self::STATUS_CODE_OK);
+        return [self::STATUS_LABEL => self::STATUS_CODE_ERROR, self::MESSAGE_LABEL => $message];
     }
 }

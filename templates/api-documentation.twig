@@ -1,0 +1,15 @@
+<h2>Extension LMS</h2>
+<p>GET <code>{{ quizResults|raw }}</code><br>
+  {{ _t('LMS_API_DOC_GET') }}</p>
+<p>GET <code>{{ allQuizResults|raw }}</code><br>
+  {{ _t('LMS_API_DOC_GET_ALL') }}</p>
+<p>{{ _t('LMS_API_DOC_RESULTS') }}<br>
+  <code>{"status": {{ statusOk }}, "results": [{"learner": "userId", "course": "courseId", "module": "moduleId", "activity": "activityId", "quizId": "quizId", "log_time": "2021-01-01 01:23:22", "result": 32}]}</code><br>
+  <code>{"status": {{ statusNoResult }}}</code> &middot; <code>{"status": {{ statusError }}, "message": "…"}</code></p>
+<p>POST <code>{{ quizResults|raw }}</code>, POST <code>{{ allQuizResults|raw }}</code>, POST <code>{{ byPost|raw }}</code> (course, module, activity, result)<br>
+  {{ _t('LMS_API_DOC_POST') }}</p>
+<p>DELETE <code>{{ quizResults|raw }}</code>, DELETE <code>{{ allQuizResults|raw }}</code><br>
+  {{ _t('LMS_API_DOC_DELETE') }}</p>
+<p>GET <code>{{ conditions|raw }}</code><br>
+  {{ _t('LMS_API_DOC_CONDITIONS') }}<br>
+  <code>{"code": 200, "conditionsMet": true, "errorStatus": false, "reactionsNeeded": false, "url": "https://…", "messages": [], "formattedMessages": ""}</code></p>

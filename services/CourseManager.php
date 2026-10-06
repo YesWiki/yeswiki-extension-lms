@@ -2,152 +2,125 @@
 
 namespace YesWiki\Lms\Service;
 
-use YesWiki\Bazar\Service\EntryManager;
-use YesWiki\Core\Service\UserManager;
-use YesWiki\Core\YesWikiService;
-use YesWiki\Lms\Activity;
-use YesWiki\Lms\Course;
-use YesWiki\Lms\CourseStructure;
-use YesWiki\Lms\Learner;
-use YesWiki\Lms\ModuleStatus;
-use YesWiki\Lms\Module;
-use YesWiki\Wiki;
+use YesWiki\Content\Service\EntryManager;
+use YesWiki\Lms\Entity\Activity;
+use YesWiki\Lms\Entity\Course;
+use YesWiki\Lms\Entity\CourseStructure;
+use YesWiki\Lms\Entity\Learner;
+use YesWiki\Lms\Entity\Module;
 
+/** Courses, modules and activities, read from their entries. */
 class CourseManager
 {
-    protected $config;
-    protected $entryManager;
-    protected $userManager;
-    protected $dateManager;
-    protected $activityFormId;
-    protected $moduleFormId;
-    protected $courseFormId;
-    protected $wiki;
-
-    /**
-     * CourseManager constructor
-     * @param Wiki $wiki the injected Wiki instance
-     * @param EntryManager $entryManager the injected EntryManager instance
-     * @param UserManager $userManager the injected UserManager instance
-     * @param DateManager $dateManager the injected UserManager instance
-     */
     public function __construct(
-        Wiki $wiki,
-        EntryManager $entryManager,
-        UserManager $userManager,
-        DateManager $dateManager
+        private readonly EntryManager $entryManager,
+        private readonly CourseFields $courseFields,
+        private readonly DateManager $dateManager,
+        private readonly LmsConfig $config,
     ) {
-        $this->wiki = $wiki;
-        $this->config = $wiki->config;
-        $this->entryManager = $entryManager;
-        $this->userManager = $userManager;
-        $this->dateManager = $dateManager;
-        $this->activityFormId = $this->config['lms_config']['activity_form_id'];
-        $this->moduleFormId = $this->config['lms_config']['module_form_id'];
-        $this->courseFormId = $this->config['lms_config']['course_form_id'];
     }
 
-    /**
-     * Load an Activity from its entry tag
-     * @param string $entryTag the entry tag corresponding to the activity
-     * @param array|null $activityFields the activity fields if needed to populate directly the object
-     * @return Activity|null the activity or null if the entry is not an activity
-     */
-    public function getActivity(string $entryTag, ?array $activityFields = null): ?Activity
+    public function getActivity(string $entryTag): ?Activity
     {
-        $activityEntry = $this->entryManager->getOne($entryTag);
-        if ($activityEntry && intval($activityEntry['id_typeannonce']) == $this->activityFormId) {
-            return new Activity($this->config, $this->entryManager, $this->dateManager, $activityEntry['id_fiche'], $activityEntry);
-        } else {
-            return null;
-        }
+        $entry = $this->entryOfForm($entryTag, $this->config->activityFormId());
+
+        return $entry === null ? null : new Activity($this->courseFields, $this->entryManager, $this->dateManager, $entryTag, $entry);
     }
 
-    /**
-     * Load a Module from its entry tag
-     * @param string $entryTag the entry tag corresponding to the module
-     * @param array|null $moduleFields the module fields if needed to populate directly the object
-     * @return Module|null the module or null if the entry is not a module
-     */
-    public function getModule(string $entryTag, ?array $moduleFields = null): ?Module
+    /** An activity known by its tag only, its entry read when first needed. */
+    public function activityByTag(string $entryTag): Activity
     {
-        $moduleEntry = $this->entryManager->getOne($entryTag);
-        if ($moduleEntry && intval($moduleEntry['id_typeannonce']) == $this->moduleFormId) {
-            return new Module($this->config, $this->entryManager, $this->dateManager, $moduleEntry['id_fiche'], $moduleEntry);
-        } else {
-            return null;
-        }
+        return new Activity($this->courseFields, $this->entryManager, $this->dateManager, $entryTag);
     }
 
-    /**
-     * Load a Course from its entry tag
-     * @param string $entryTag the entry tag corresponding to the course
-     * @param array|null $courseFields the course fields if needed to populate directly the object
-     * @return Module|null the course or null if the entry is not a course
-     */
-    public function getCourse(string $entryTag, ?array $courseFields = null): ?Course
+    public function getModule(string $entryTag): ?Module
     {
-        $courseEntry = $this->entryManager->getOne($entryTag);
-        if ($courseEntry && intval($courseEntry['id_typeannonce']) == $this->courseFormId) {
-            return new Course($this->config, $this->entryManager, $this->dateManager, $courseEntry['id_fiche'], $courseEntry);
-        } else {
-            return null;
-        }
+        $entry = $this->entryOfForm($entryTag, $this->config->moduleFormId());
+
+        return $entry === null ? null : new Module($this->courseFields, $this->entryManager, $this->dateManager, $entryTag, $entry);
+    }
+
+    public function getCourse(string $entryTag): ?Course
+    {
+        $entry = $this->entryOfForm($entryTag, $this->config->courseFormId());
+
+        return $entry === null ? null : $this->courseFromEntry($entry);
+    }
+
+    /** @param array<string, mixed> $entry */
+    public function courseFromEntry(array $entry): Course
+    {
+        return new Course($this->courseFields, $this->entryManager, $this->dateManager, (string)($entry['tag'] ?? ''), $entry);
+    }
+
+    /** @param array<string, mixed> $entry */
+    public function moduleFromEntry(array $entry): Module
+    {
+        return new Module($this->courseFields, $this->entryManager, $this->dateManager, (string)($entry['tag'] ?? ''), $entry);
+    }
+
+    /** @param array<string, mixed> $entry */
+    public function activityFromEntry(array $entry): Activity
+    {
+        return new Activity($this->courseFields, $this->entryManager, $this->dateManager, (string)($entry['tag'] ?? ''), $entry);
     }
 
     /**
-     * Get all existing Course
-     * @return Course[] the list of Course
+     * Every course, oldest first.
+     *
+     * @return list<Course>
      */
     public function getAllCourses(): array
     {
-        $entries = $this->entryManager->search(['formsIds' => [$this->courseFormId]]);
+        $entries = array_values($this->entryManager->search(['formsIds' => [$this->config->courseFormId()]]));
+        usort($entries, fn (array $a, array $b) => strcmp((string)($a['created_at'] ?? ''), (string)($b['created_at'] ?? '')) ?: strcmp((string)$a['tag'], (string)$b['tag']));
 
-        return empty($entries) ?
-            [] :
-            array_map(
-                function ($courseEntry) {
-                    return new Course($this->config, $this->entryManager, $this->dateManager, $courseEntry['id_fiche'], $courseEntry);
-                },
-                $entries
-            );
+        return array_map(fn (array $entry) => $this->courseFromEntry($entry), $entries);
     }
 
-    /**
-     * getLastAccessibleActivityTagForLearner for a module
-     * @param Learner $learner
-     * @param Course $course
-     * @param Module $module
-     * @return string|null tag of the activity
-     */
-    public function getLastAccessibleActivityTagForLearner(Learner $learner, Course $course, Module $module)
+    /** @param array<string, mixed> $entry */
+    public function isActivityEntry(array $entry): bool
     {
-        $openableActivities = [];
+        return (string)($entry['form_id'] ?? '') === $this->config->activityFormId();
+    }
+
+    /** @param array<string, mixed> $entry */
+    public function isModuleEntry(array $entry): bool
+    {
+        return (string)($entry['form_id'] ?? '') === $this->config->moduleFormId();
+    }
+
+    /** @param array<string, mixed> $entry */
+    public function isCourseEntry(array $entry): bool
+    {
+        return (string)($entry['form_id'] ?? '') === $this->config->courseFormId();
+    }
+
+    /** The tag of the last activity of $module the learner opened without a gap, null if none. */
+    public function getLastAccessibleActivityTagForLearner(Learner $learner, Course $course, Module $module): ?string
+    {
+        $lastOpened = null;
         foreach ($module->getActivities() as $activity) {
-            if (!$activity->isAccessibleBy($learner, $course, $module)) {
-                // do not check for following of the module if one is false
+            if (!$activity->isAccessibleBy($learner, $course, $module) || !$learner->hasOpened($course, $module, $activity)) {
                 break;
             }
-            $openableActivities[] = $activity ;
+            $lastOpened = $activity;
         }
-        foreach ($openableActivities as $openableActivity) {
-            if ($learner->hasOpened($course, $module, $openableActivity)) {
-                $lastOpenedActivity = $openableActivity;
-            } else {
-                break;
-            }
-        }
-        return isset($lastOpenedActivity) ? $lastOpenedActivity->getTag() : null ;
+
+        return $lastOpened?->getTag();
     }
 
     /**
-     * getActivityParents
-     * @param array $entry
-     * @return array [['course'=>courseTag],['module'=>moduleTag],['course'=>courseTag,'module'=>moduleTag]]
+     * Where an activity sits: each course holding it, each course and module, each module.
+     *
+     * @param array<string, mixed> $entry
+     *
+     * @return list<array<string, string>>
      */
     public function getActivityParents(array $entry): array
     {
-        if (!isset($entry['id_fiche'])) {
+        $tag = (string)($entry['tag'] ?? '');
+        if ($tag === '') {
             return [];
         }
 
@@ -155,39 +128,38 @@ class CourseManager
         foreach ($this->getAllCourses() as $course) {
             $courseFound = false;
             foreach ($course->getModules() as $module) {
-                if ($module->hasActivity($entry['id_fiche'])) {
+                if ($module->hasActivity($tag)) {
                     if (!$courseFound) {
                         $parents[] = ['course' => $course->getTag()];
                     }
                     $courseFound = true;
-                    $parents[] = ['course' => $course->getTag(),'module' => $module->getTag()];
+                    $parents[] = ['course' => $course->getTag(), 'module' => $module->getTag()];
                     $parents[] = ['module' => $module->getTag()];
                 }
             }
         }
+
         return $parents;
     }
 
-
-    /** getNextActivityOrModule
-     * @param Course $course
-     * @param Module $module
-     * @param Activity $activity
-     * @return CourseStructure next activity or module
-     */
+    /** What comes after $activity: the next activity of the module, the next module after its last one, nothing after the course's last. */
     public function getNextActivityOrModule(Course $course, Module $module, Activity $activity): ?CourseStructure
     {
-        if ($activity->getTag() == $module->getLastActivityTag()) {
-            if ($module->getTag() != $course->getLastModuleTag()) {
-                return $course->getNextModule($module->getTag());
-                // if the current page is the last activity of the module and the module is not the last one,
-                // the next link is to the next module entry
-                // (no next button is showed for the last activity of the last module)
-            }
-        } else {
-            // otherwise, the current activity is not the last of the module and the next link is set to the next activity
-            return $module->getNextActivity($activity->getTag());
+        if ($activity->getTag() === $module->getLastActivityTag()) {
+            return $module->getTag() !== $course->getLastModuleTag() ? $course->getNextModule($module->getTag()) : null;
         }
-        return null;
+
+        return $module->getNextActivity($activity->getTag());
+    }
+
+    /** @return array<string, mixed>|null */
+    private function entryOfForm(string $tag, string $formId): ?array
+    {
+        if ($tag === '') {
+            return null;
+        }
+        $entry = $this->entryManager->getOne($tag);
+
+        return $entry !== null && (string)($entry['form_id'] ?? '') === $formId ? $entry : null;
     }
 }

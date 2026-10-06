@@ -1,76 +1,20 @@
-{% from "@lms/datetime-macros.twig" import displayTime %}
-
-<div class="panel panel-lms-dashboard dashboard-activity-frame collapsed">
-    <div id="heading_{{ activity.tag }}" class="panel-heading collapsed" role="tab button" data-toggle="collapse"
-         href="#collapse_{{ activity.tag }}" aria-expanded="false" aria-controls="collapse_{{ activity.tag }}">
-        <div class="panel-title">
-            <i class="fa fa-chevron-up"></i><i class="fa fa-chevron-down"></i>
-            {{ activity.title }}
-            <a class="btn btn-default btn-xs modalbox" data-size="modal-lg" title="{{ _t('LMS_ACTIVITY_PREVIEW') }}"
-               href="{{ url({tag: activity.tag}) }}">
-                <i class="fas fa-eye"></i>
-            </a>
-            {% if activitiesStat[activity.tag].hasQuizResults %}
-                <a class="btn btn-default btn-xs modalbox" data-iframe="1" data-size="modal-lg" title="{{ _t('LMS_QUIZ_RESULTS_TITLE') }}"
-                href="{{ url({handler:'render',params:{content:"{{quizresults}}",
-                        course:course.tag,module:module.tag,activity:activity.tag,onlybest:true,noadmins:true}}) }}">
-                    <i class="fas fa-poll"></i>
-                </a>
-            {% endif %}
-        </div>
-        <div class="finished-ratio">
-            <span title="{{ _t('LMS_FINISHED_RATIO') }}">
-                <span class="label-icon"><i class="fas fa-user-check"></i></span>
-                <span class="learners-finished">{{ activitiesStat[activity.tag].finished | length }}</span> / <span
-                    class="learners-total">{{ learners | length }}</span>
-            </span>
-        </div>
-        <div class="estimated-time">
-            <span title="{{ _t('LMS_ESTIMATED_TIME_DETAILLED') }}">
-                <span class="label-icon"><i class="fas fa-hourglass-half fa-fw"></i> est.</span>
-                {{ displayTime(activity.duration) }}
-            </span>
-        </div>
-    </div>
-    <div id="collapse_{{ activity.tag }}" class="panel-collapse collapse" role="tabpanel"
-         aria-labelledby="heading_{{ activity.tag }}" aria-expanded="false">
-        <div class="learners-groups">
-            <div class="learners-group finished-learners-group fieldset-group dashboard-activity-frame">
-                <label>
-                    <i class="fas fa-user-check"></i>
-                    {{ _t('LMS_FINISHED_LEARNERS') }}
-                    <button class="btn btn-secondary-1 btn-xs" onclick="exportTableToCSV(
-                        '{{ activity.tag ~ '_' ~ _t('LMS_DASHBOARD_FINISHED_USER_FILE_SUFFIX') }}.csv',
-                        '#table_finished_{{ activity.tag }} tr:not([style*=&quot;display: none;&quot;])')">
-                        {{ _t('LMS_DASHBOARD_EXPORT_TO_CSV') }}
-                    </button>
-                </label>
-                <table id="table_finished_{{ activity.tag }}" class="learner-details-table">
-                    {% for username in activitiesStat[activity.tag].finished %}
-                        <tr>
-                            {{ include('@lms/progress-dashboard-cols-user.twig') }}
-                        </tr>
-                    {% endfor %}
-                </table>
-            </div>
-            <div class="learners-group unfinished-learners-group fieldset-group dashboard-activity-frame">
-                <label>
-                    <i class="fas fa-user-times"></i>
-                    {{ _t('LMS_UNFINISHED_LEARNERS') }}
-                    <button class="btn btn-secondary-1 btn-xs" onclick="exportTableToCSV(
-                        '{{ activity.tag ~ '_' ~ _t('LMS_DASHBOARD_UNFINISHED_USER_FILE_SUFFIX') }}.csv',
-                        '#table_unfinished_{{ activity.tag }} tr:not([style*=&quot;display: none;&quot;])')">
-                        {{ _t('LMS_DASHBOARD_EXPORT_TO_CSV') }}
-                    </button>
-                </label>
-                <table id="table_unfinished_{{ activity.tag }}" class="learner-details-table">
-                    {% for username in activitiesStat[activity.tag].notFinished %}
-                        <tr>
-                            {{ include('@lms/progress-dashboard-cols-user.twig') }}
-                        </tr>
-                    {% endfor %}
-                </table>
-            </div>
-        </div>
-    </div>
-</div>
+{% from '@lms/datetime-macros.twig' import displayTime %}
+{% set stat = activitiesStat[activity.tag] %}
+<details class="lms-panel lms-panel--activity">
+  <summary class="lms-panel__heading">
+    <span class="lms-panel__title">
+      {{ icon('chevron-down', 'lms-panel__chevron') }}
+      {{ activity.displayedTitle }}
+      <a class="yw-btn yw-btn--sm modalbox" data-size="modal-lg" title="{{ _t('LMS_ACTIVITY_PREVIEW') }}" href="{{ url({tag: activity.tag}) }}">{{ icon('eye') }}</a>
+      {% if stat.hasQuizResults %}
+        <a class="yw-btn yw-btn--sm modalbox" data-iframe="1" data-size="modal-lg" title="{{ _t('LMS_QUIZ_RESULTS_TITLE') }}"
+           href="{{ url({handler: 'render', params: {content: '{{quizresults}}', course: course.tag, module: module.tag, activity: activity.tag, onlybest: 'true', noadmins: 'true'}}) }}">{{ icon('list-check') }}</a>
+      {% endif %}
+    </span>
+    <span class="lms-stat" title="{{ _t('LMS_FINISHED_RATIO') }}">{{ icon('circle-check', 'lms-stat__icon lms-stat__icon--done') }} {{ stat.finished|length }} / {{ learners|length }}</span>
+    <span class="lms-stat" title="{{ _t('LMS_ESTIMATED_TIME_DETAILLED') }}">{{ icon('hourglass', 'lms-stat__icon') }} {{ _t('LMS_ESTIMATED_SHORT') }} {{ displayTime(activity.duration) }}</span>
+  </summary>
+  <div class="lms-panel__body">
+    {{ include('@lms/progress-dashboard-learners.twig', {tag: activity.tag}) }}
+  </div>
+</details>

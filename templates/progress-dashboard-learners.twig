@@ -1,0 +1,28 @@
+<div class="lms-learners">
+  {% for group in ['finished', 'notFinished'] %}
+    {% set usernames = stat[group] %}
+    {% set tableId = 'lms_' ~ group ~ '_' ~ tag %}
+    <section class="lms-learners__group lms-learners__group--{{ group }}">
+      <header class="lms-learners__header">
+        {% if group == 'finished' %}
+          {{ icon('circle-check', 'lms-stat__icon lms-stat__icon--done') }} {{ _t('LMS_FINISHED_LEARNERS') }}
+        {% else %}
+          {{ icon('circle-x', 'lms-stat__icon lms-stat__icon--todo') }} {{ _t('LMS_UNFINISHED_LEARNERS') }}
+        {% endif %}
+        <button type="button" class="yw-btn yw-btn--sm lms-export-table" data-table="{{ tableId }}"
+                data-filename="{{ tag ~ '_' ~ (group == 'finished' ? _t('LMS_DASHBOARD_FINISHED_USER_FILE_SUFFIX') : _t('LMS_DASHBOARD_UNFINISHED_USER_FILE_SUFFIX')) }}.csv">
+          {{ icon('download') }} {{ _t('LMS_DASHBOARD_EXPORT_TO_CSV') }}
+        </button>
+      </header>
+      <table id="{{ tableId }}" class="yw-table yw-table--condensed yw-table--striped lms-learners__table">
+        <tbody>
+          {% for username in usernames %}
+            <tr>{{ include('@lms/progress-dashboard-cols-user.twig') }}</tr>
+          {% else %}
+            <tr><td class="yw-text-muted">-</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  {% endfor %}
+</div>

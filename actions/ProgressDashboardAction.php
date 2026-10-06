@@ -1,256 +1,211 @@
 <?php
 
-use YesWiki\Bazar\Service\BazarListService;
-use YesWiki\Bazar\Service\EntryManager;
-use YesWiki\Bazar\Service\FormManager;
+namespace YesWiki\Lms\Action;
+
+use YesWiki\Content\Field\EnumField;
+use YesWiki\Content\Service\FormManager;
 use YesWiki\Core\YesWikiAction;
-use YesWiki\Lms\Controller\CourseController;
-use YesWiki\Lms\Course;
-use YesWiki\Lms\Module;
-use YesWiki\Lms\Service\CourseManager;
+use YesWiki\Kernel\Component\Category;
+use YesWiki\Kernel\Component\Component;
+use YesWiki\Kernel\Component\ProvidesComponents;
+use YesWiki\Kernel\Performable\RegisteredAction;
+use YesWiki\Kernel\Service\UrlFormatter;
+use YesWiki\Lms\Entity\Course;
+use YesWiki\Lms\Entity\Learner;
+use YesWiki\Lms\Entity\Module;
+use YesWiki\Lms\Entity\Progresses;
+use YesWiki\Lms\Service\CourseContext;
 use YesWiki\Lms\Service\ExtraActivityManager;
 use YesWiki\Lms\Service\LearnerManager;
+use YesWiki\Lms\Service\LmsConfig;
 use YesWiki\Lms\Service\QuizManager;
 
-class ProgressDashboardAction extends YesWikiAction
+/** `{{progressdashboard}}`: for admins, who finished each module and activity of a course. */
+class ProgressDashboardAction extends YesWikiAction implements RegisteredAction, ProvidesComponents
 {
-    protected $courseController;
-    protected $courseManager;
-    protected $learnerManager;
-    protected $entryManager;
-    protected $formManager;
-    protected $extraActivityManager;
-    protected $quizManager;
+    private Progresses $progresses;
+    /** @var array<string, Learner> */
+    private array $learners = [];
+    /** @var array<string, array<string, mixed>> */
+    private array $activitiesStat = [];
+    /** @var array<string, array<string, mixed>> */
+    private array $modulesStat = [];
+    /** @var array<string, array<string, mixed>> */
+    private array $coursesStat = [];
 
-    // the progresses related to the current course for all users
-    protected $progresses;
-    // the learners which have already a progress in the current course
-    protected $learners;
-
-    // $activitiesStat, $moduleStat & $coursesStat are array with the same structure :
-    //  [
-    //      tag =>
-    //          [
-    //              ['finished' => [username1,  ... userNameN],
-    //              ['notFinished' => [userEntry1, ... userEntryN]
-    //          ],
-    //      ...
-    //      tagN =>
-    //          [
-    //              ...
-    //          ]
-    //  ]
-    protected $activitiesStat = [];
-    // $modulesStat have only one value when we render the module progress dashboard
-    protected $modulesStat = [];
-    // we keep also the same structure for $courseStat even if it has always one value
-    protected $coursesStat = [];
-
-    public function run()
+    public static function performableName(): string
     {
-        $this->courseController = $this->getService(CourseController::class);
-        $this->courseManager = $this->getService(CourseManager::class);
-        $this->learnerManager = $this->getService(LearnerManager::class);
-        $this->entryManager = $this->getService(EntryManager::class);
-        $this->formManager = $this->getService(FormManager::class);
-        $this->extraActivityManager = $this->getService(ExtraActivityManager::class);
-        $this->quizManager = $this->getService(QuizManager::class);
-
-        $currentLearner = $this->learnerManager->getLearner();
-        if (!$currentLearner || !$currentLearner->isAdmin()) {
-            // reserved only to the admins
-            return $this->render("@templates/alert-message.twig", [
-                'type' => 'danger',
-                'message' => _t('ACLS_RESERVED_FOR_ADMINS') . ' (progressdashboard)'
-            ]);
-        }
-
-        // the course for which we want to display the dashboard
-        $course = $this->courseController->getContextualCourse();
-        if (!$course) {
-            // information msg if no course available
-            return $this->render("@templates/alert-message.twig", [
-                'type' => 'info',
-                'message' => _t('LMS_MISSING_COURSE') . ' ' . '<a href="' . $this->wiki->href('', 'BazaR') .
-                    '">' . _t('LMS_MISSING_COURSE_PAGELINK') . '.'
-            ]);
-        }
-
-        // switch to extra activity if needed
-        if ($this->wiki->config['lms_config']['extra_activity_enabled']
-            && isset($_REQUEST['extra_activity_mode'])
-            && $message = $this->callAction('extraactivity', $this->arguments)
-        ) {
-            return $message;
-        }
-
-        // the progresses we are going to process
-        $this->progresses = $this->learnerManager->getProgressesForAllLearners($course);
-        // the learners for this course, we count all users which have already a progress
-        $this->setLearnersFromUsernames($this->progresses->getAllUsernames());
-
-        // check if a GET module parameter is defined
-        $moduleParam = isset($_GET['module']) ? $_GET['module'] : null;
-
-        if ($moduleParam) {
-            $module = $this->courseManager->getModule($moduleParam);
-            return $this->renderModuleProgressDashboard($module, $course);
-        } else {
-            return $this->renderCourseProgressDashboard($course);
-        }
+        return 'progressdashboard';
     }
 
-    private function renderModuleProgressDashboard($module, $course): string
+    public function components(): array
     {
-        if (!$module || !$course->hasModule($module->getTag())) {
-            return $this->render("@templates/alert-message.twig", [
-                'type' => 'danger',
-                'message' => _t('LMS_ERROR_NOT_A_VALID_MODULE') . ' (progressdashboard)'
+        return [
+            Component::for('progressdashboard')
+                ->category(Category::Admin)
+                ->label(_t('LMS_PROGRESSDASHBOARD_LABEL'))
+                ->description(_t('LMS_PROGRESSDASHBOARD_DESCRIPTION'))
+                ->icon('chart-bar')
+                ->adminOnly(),
+        ];
+    }
+
+    public function run(): string
+    {
+        $current = $this->getService(LearnerManager::class)->getLearner();
+        if ($current === null || !$current->isAdmin()) {
+            return $this->alert('danger', htmlspecialchars(_t('ACLS_RESERVED_FOR_ADMINS') . ' (progressdashboard)'));
+        }
+        $course = $this->getService(CourseContext::class)->getContextualCourse();
+        if ($course === null) {
+            return $this->alert('info', htmlspecialchars(_t('LMS_MISSING_COURSE')) . ' <a href="'
+                . htmlspecialchars($this->getService(UrlFormatter::class)->href('', 'dashboard/forms')) . '">' . _t('LMS_MISSING_COURSE_PAGELINK') . '</a>.');
+        }
+
+        $config = $this->getService(LmsConfig::class);
+        if ($config->extraActivityEnabled() && $this->getRequest()->get('extra_activity_mode')) {
+            $extra = $this->callAction('extraactivity', ['calledBy' => 'progressdashboard']);
+            if ($extra !== '') {
+                return $extra;
+            }
+        }
+
+        $this->progresses = $this->getService(LearnerManager::class)->getProgressesForAllLearners($course);
+        $filters = $this->filters();
+        foreach ($this->progresses->getAllUsernames() as $username) {
+            $learner = $this->getService(LearnerManager::class)->getLearner($username);
+            if ($learner !== null && $this->passesFilters($learner, $filters)) {
+                $this->learners[$username] = $learner;
+            }
+        }
+        ksort($this->learners);
+
+        $moduleTag = trim((string)$this->getRequest()->query->get('module', ''));
+        if ($moduleTag !== '') {
+            $module = $course->getModule($moduleTag);
+            if ($module === null) {
+                return $this->alert('danger', htmlspecialchars(_t('LMS_ERROR_NOT_A_VALID_MODULE') . ' (progressdashboard)'));
+            }
+            $this->processActivitiesAndModuleStat($course, $module);
+
+            return $this->render('@lms/progress-dashboard-module.twig', [
+                'course' => $course,
+                'module' => $module,
+                'activitiesStat' => $this->activitiesStat,
+                'modulesStat' => $this->modulesStat,
+                'extraActivityEnabled' => $config->extraActivityEnabled(),
+                'learners' => $this->learners,
             ]);
         }
 
-        $this->processActivitiesAndModuleStat($course, $module);
-
-        // render the dashboard for a module
-        return $this->render('@lms/progress-dashboard-module.twig', [
-            'course' => $course,
-            'module' => $module,
-            'activitiesStat' => $this->activitiesStat,
-            'modulesStat' => $this->modulesStat,
-            'extraActivityEnabled' => $this->wiki->config['lms_config']['extra_activity_enabled'],
-            'learners' => $this->learners,
-            'debug' => isset($_GET['debug']),
-        ]);
-    }
-
-    private function renderCourseProgressDashboard($course): string
-    {
         foreach ($course->getModules() as $module) {
             $this->processActivitiesAndModuleStat($course, $module);
         }
         $this->processCourseStat($course);
 
-        // load filters if the learner_form_id corresponds to an existing form
-        $learnerForm = $this->formManager->getOne($this->wiki->config['lms_config']['learner_form_id']);
-        if ($learnerForm) {
-            $bazarListService = $this->getService(BazarListService::class);
-            $learnersEntries = array_map(function ($learner) {
-                $userEntry = $learner->getUserEntry();
-                return $userEntry ? $userEntry :
-                    // id_typeannonce must be defined for facette filters
-                    ['id_typeannonce' => $this->wiki->config['lms_config']['learner_form_id']];
-            }, $this->learners);
-            $forms = [$learnerForm];
-            $filtersFieldnames = array_map('trim',
-                explode(",", $this->wiki->config['lms_config']['progress_dashboard_filters']));
-
-            $filtersArg = ["groups" => $filtersFieldnames, "groupsexpanded" => true];
-            $filters = $bazarListService->formatFilters($filtersArg, $learnersEntries, $forms);
-        }
-
-        // render the dashboard for a course
         return $this->render('@lms/progress-dashboard-course.twig', [
             'course' => $course,
             'modulesStat' => $this->modulesStat,
             'courseStat' => $this->coursesStat,
-            'extraActivityEnabled' => $this->wiki->config['lms_config']['extra_activity_enabled'],
+            'extraActivityEnabled' => $config->extraActivityEnabled(),
             'learners' => $this->learners,
-            'filters' => $filters ?? null,
-            'facette' => $_GET['facette'] ?? null,
-            'debug' => isset($_GET['debug']),
+            'filters' => $filters,
         ]);
     }
 
-    private function processActivitiesStat(Course $course, Module $module)
-    {
-        foreach ($module->getActivities() as $activity) {
-            $finishedUsernames = $this->progresses->getUsernamesForFinishedActivity($course, $module, $activity);
-
-            // the users who havn't finished are those whose username is not in $finishedUsernames
-            $notFinishedUsernames = array_diff(array_keys($this->learners), $finishedUsernames);
-            ksort($finishedUsernames);
-            ksort($notFinishedUsernames);
-
-            $this->activitiesStat[$activity->getTag()] = [];
-            $this->activitiesStat[$activity->getTag()]['finished'] = $finishedUsernames;
-            $this->activitiesStat[$activity->getTag()]['notFinished'] = $notFinishedUsernames;
-            if ($this->quizManager->hasQuizResults(null, $course->getTag(), $module->getTag(), $activity->getTag())) {
-                $this->activitiesStat[$activity->getTag()]['hasQuizResults'] = true;
-            }
-        }
-    }
-
-    private function processActivitiesAndModuleStat(Course $course, Module $module)
-    {
-        $this->processActivitiesStat($course, $module);
-
-        // for each module, we have to keep the users which have finished all activities of the module
-        $finishedUsernames = [];
-        foreach ($module->getActivities() as $activity) {
-            if ($activity->getTag() == $module->getFirstActivityTag()) {
-                // for the first activity, init with the usernames which have finished
-                $finishedUsernames = $this->activitiesStat[$activity->getTag()]['finished'];
-            } else {
-                // each time, we keep only the usernames which have finished the current activity and all the previous ones
-                $finishedUsernames = array_intersect(
-                    $this->activitiesStat[$activity->getTag()]['finished'],
-                    $finishedUsernames
-                );
-            }
-        }
-
-        if ($this->wiki->config['lms_config']['extra_activity_enabled']) {
-            $module->setExtraActivityLogs($this->extraActivityManager->getExtraActivityLogs($course, $module));
-        }
-        // $finishedUsernames contains now the usernames which have finished the module
-        $notFinishedUsernames = array_diff(array_keys($this->learners), $finishedUsernames);
-        ksort($finishedUsernames);
-        ksort($notFinishedUsernames);
-        $this->modulesStat[$module->getTag()]['finished'] = $finishedUsernames;
-        $this->modulesStat[$module->getTag()]['notFinished'] = $notFinishedUsernames;
-        if ($this->quizManager->hasQuizResults(null, $course->getTag(), $module->getTag())) {
-            $this->modulesStat[$module->getTag()]['hasQuizResults'] = true;
-        }
-    }
-
-    private function processCourseStat(Course $course)
-    {
-        // we have to keep the users which have finished all modules of the course
-        $finishedUsernames = [];
-        foreach ($course->getModules() as $module) {
-            if ($module->getTag() == $course->getFirstModuleTag()) {
-                // for the first module, init with the usernames which have finished
-                $finishedUsernames = $this->modulesStat[$module->getTag()]['finished'];
-            } else {
-                // each time, we keep only the usernames which have finished the current module and all the previous ones
-                $finishedUsernames = array_intersect(
-                    $this->modulesStat[$module->getTag()]['finished'],
-                    $finishedUsernames
-                );
-            }
-        }
-
-        if ($this->wiki->config['lms_config']['extra_activity_enabled']) {
-            $course->setExtraActivityLogs($this->extraActivityManager->getExtraActivityLogs($course));
-        }
-        // $finishedUsernames contains now the usernames which have finished the course
-        $notFinishedUsernames = array_diff(array_keys($this->learners), $finishedUsernames);
-        ksort($finishedUsernames);
-        ksort($notFinishedUsernames);
-        $this->coursesStat[$course->getTag()]['finished'] = $finishedUsernames;
-        $this->coursesStat[$course->getTag()]['notFinished'] = $notFinishedUsernames;
-    }
-
     /**
-     * Set learners (with an associative array to get an easy access) from the array of username
-     * @param $usernames the usernames for which we want to build the user entries array
+     * The learner form's fields named in `progress_dashboard_filters`, with their options and what the URL selects.
+     *
+     * @return array<string, array{label: string, options: array<int|string, mixed>, selected: string}>
      */
-    private function setLearnersFromUsernames($usernames): void
+    private function filters(): array
     {
-        $this->learners = [];
-        foreach ($usernames as $username) {
-            $learner = $this->learnerManager->getLearner($username);
-            $this->learners[$username] = $learner;
+        $config = $this->getService(LmsConfig::class);
+        $form = $this->getService(FormManager::class)->getOne($config->learnerFormId());
+        $names = $config->progressDashboardFilters();
+        if ($form === null || $names === []) {
+            return [];
         }
+        $asked = $this->getRequest()->query->all()['filter'] ?? [];
+        $filters = [];
+        foreach ($form['prepared'] ?? [] as $field) {
+            if (!$field instanceof EnumField || !in_array($field->getName(), $names, true) && !in_array($field->getPropertyName(), $names, true)) {
+                continue;
+            }
+            $field->loadOptionsFromList();
+            $property = (string)$field->getPropertyName();
+            $filters[$property] = [
+                'label' => strip_tags((string)$field->getLabel()),
+                'options' => $field->getOptions(),
+                'selected' => is_array($asked) && is_scalar($asked[$property] ?? null) ? (string)$asked[$property] : '',
+            ];
+        }
+
+        return $filters;
+    }
+
+    /** @param array<string, array{label: string, options: array<int|string, mixed>, selected: string}> $filters */
+    private function passesFilters(Learner $learner, array $filters): bool
+    {
+        foreach ($filters as $property => $filter) {
+            if ($filter['selected'] === '') {
+                continue;
+            }
+            $value = $learner->getUserEntry()[$property] ?? '';
+            $values = is_array($value) ? array_map('strval', $value) : array_map('trim', explode(',', is_scalar($value) ? (string)$value : ''));
+            if (!in_array($filter['selected'], $values, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function processActivitiesAndModuleStat(Course $course, Module $module): void
+    {
+        $quizManager = $this->getService(QuizManager::class);
+        $finishedModule = null;
+        foreach ($module->getActivities() as $activity) {
+            $finished = array_values(array_intersect($this->progresses->getUsernamesForFinishedActivity($course, $module, $activity), array_keys($this->learners)));
+            $this->activitiesStat[$activity->getTag()] = [
+                'finished' => $finished,
+                'notFinished' => array_values(array_diff(array_keys($this->learners), $finished)),
+                'hasQuizResults' => $quizManager->hasQuizResults(null, $course->getTag(), $module->getTag(), $activity->getTag()),
+            ];
+            $finishedModule = $finishedModule === null ? $finished : array_values(array_intersect($finishedModule, $finished));
+        }
+        $finishedModule ??= [];
+
+        if ($this->getService(LmsConfig::class)->extraActivityEnabled()) {
+            $module->setExtraActivityLogs($this->getService(ExtraActivityManager::class)->getExtraActivityLogs($course, $module));
+        }
+        $this->modulesStat[$module->getTag()] = [
+            'finished' => $finishedModule,
+            'notFinished' => array_values(array_diff(array_keys($this->learners), $finishedModule)),
+            'hasQuizResults' => $quizManager->hasQuizResults(null, $course->getTag(), $module->getTag()),
+        ];
+    }
+
+    private function processCourseStat(Course $course): void
+    {
+        $finished = null;
+        foreach ($course->getModules() as $module) {
+            $moduleFinished = $this->modulesStat[$module->getTag()]['finished'];
+            $finished = $finished === null ? $moduleFinished : array_values(array_intersect($finished, $moduleFinished));
+        }
+        $finished ??= [];
+
+        if ($this->getService(LmsConfig::class)->extraActivityEnabled()) {
+            $course->setExtraActivityLogs($this->getService(ExtraActivityManager::class)->getExtraActivityLogs($course));
+        }
+        $this->coursesStat[$course->getTag()] = [
+            'finished' => $finished,
+            'notFinished' => array_values(array_diff(array_keys($this->learners), $finished)),
+        ];
+    }
+
+    private function alert(string $type, string $message): string
+    {
+        return $this->render('@core/alert-message.twig', ['type' => $type, 'message' => $message]);
     }
 }

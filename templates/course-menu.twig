@@ -1,38 +1,23 @@
-{% block course_menu %}
-    {% for currentModule in modulesDisplayed %}
-        <div class="panel-group panel-group-menu-lms" role="tablist">
-            <div class="panel panel-primary panel-menu-lms status-{{ currentModule.status(course) }}">
-                <div class="panel-heading {% if currentModule.tag == pageTag %} active{% endif %}">
-                    <h4 class="panel-title">
-                        <a href="{{ url({ tag: currentModule.tag, params: {'course': course.tag}}) }}"
-                           class="bazar-entry">{{ currentModule.fields.bf_titre }}</a>
-                    </h4>
-                </div>
-                {% if currentModule.tag == module.tag and currentModule.isAccessibleBy(learner, course) %}
-                    <div class="panel-collapse">
-                        <ul class="list-group">
-                            {% for activity in currentModule.activities %}
-                                <li class="list-group-item{% if activity.tag == pageTag %} active{% endif %}">
-                                    {% if activity.isAccessibleBy(learner, course, currentModule) %}
-                                        <a href="{{ url({ tag: activity.tag, params: {'course': course.tag,
-                                            'module': currentModule.tag} }) }}">                                            
-                                            {% block activityTitle %}
-                                                {% if activity.fields.bf_titre_affiche|trim is empty %}
-                                                    {{ activity.fields.bf_titre }}
-                                                {% else %}
-                                                    {{ activity.fields.bf_titre_affiche }}
-                                                {% endif %}
-                                            {% endblock %}
-                                        </a>
-                                    {% else %}
-                                        {{ block('activityTitle') }}
-                                    {% endif %}
-                                </li>
-                            {% endfor %}
-                        </ul>
-                    </div>
-                {% endif %}
-            </div>
-        </div>
-    {% endfor %}
-{% endblock %}
+{{ include_css('extensions/lms/presentation/styles/lms.css') }}
+<div class="lms-course-menu">
+  {% for currentModule in modulesDisplayed %}
+    <section class="lms-course-menu__module lms-status-{{ currentModule.status(course) }}{% if currentModule.tag == module.tag %} lms-course-menu__module--current{% endif %}">
+      <h4 class="lms-course-menu__title{% if currentModule.tag == pageTag %} lms-active{% endif %}">
+        <a href="{{ url({tag: currentModule.tag, params: {course: course.tag}}) }}">{{ currentModule.title }}</a>
+      </h4>
+      {% if currentModule.tag == module.tag and currentModule.isAccessibleBy(learner, course) %}
+        <ul class="lms-course-menu__activities">
+          {% for activity in currentModule.activities %}
+            <li class="{% if activity.tag == pageTag %}lms-active{% endif %}">
+              {% if activity.isAccessibleBy(learner, course, currentModule) %}
+                <a href="{{ url({tag: activity.tag, params: {course: course.tag, module: currentModule.tag}}) }}"{% if activity.tag == pageTag %} aria-current="page"{% endif %}>{{ activity.displayedTitle }}</a>
+              {% else %}
+                <span class="lms-disabled">{{ activity.displayedTitle }}</span>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </section>
+  {% endfor %}
+</div>

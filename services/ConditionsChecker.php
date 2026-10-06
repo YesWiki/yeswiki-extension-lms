@@ -2,206 +2,140 @@
 
 namespace YesWiki\Lms\Service;
 
-use YesWiki\Bazar\Service\EntryManager;
-use YesWiki\Bazar\Service\FormManager;
-use YesWiki\Core\Service\ReactionManager;
-use YesWiki\Lms\CourseStructure;
-use YesWiki\Lms\Activity;
-use YesWiki\Lms\Course;
-use YesWiki\Lms\Module;
-use YesWiki\Lms\ModuleStatus;
-use YesWiki\Lms\ConditionsState;
+use YesWiki\Content\Service\EntryManager;
+use YesWiki\Content\Service\FormManager;
+use YesWiki\Kernel\Service\UrlFormatter;
+use YesWiki\Lms\Entity\Activity;
+use YesWiki\Lms\Entity\ConditionsState;
+use YesWiki\Lms\Entity\Course;
+use YesWiki\Lms\Entity\CourseStructure;
+use YesWiki\Lms\Entity\Learner;
+use YesWiki\Lms\Entity\Module;
+use YesWiki\Lms\Entity\ModuleStatus;
 use YesWiki\Lms\Field\ActivityNavigationField;
-use YesWiki\Lms\Service\CourseManager;
-use YesWiki\Lms\Service\LearnerManager;
-use YesWiki\Lms\Service\QuizManager;
-use YesWiki\Wiki;
+use YesWiki\Social\Service\ReactionManager;
 
+/** Whether the signed-in learner meets an activity's conditions to go on: a reaction, a quiz, a filled-in form. */
 class ConditionsChecker
 {
-    protected $courseManager;
-    protected $learnerManager;
-    protected $quizManager;
-    protected $entryManager;
-    protected $formManager;
-    protected $wiki;
-
-    /**
-     * LearnerManager constructor
-     *
-     * @param CourseManager $courseManager the injected CourseManager instance
-     * @param EntryManager $entryManager the injected EntryManager instance
-     * @param FormManager $formManager the injected CourseManager instance
-     * @param LearnerManager $learnerManager the injected CourseManager instance
-     * @param QuizManager $quizManager the injected QuizManager instance
-     * @param Wiki $wiki
-     */
     public function __construct(
-        CourseManager $courseManager,
-        EntryManager $entryManager,
-        FormManager $formManager,
-        LearnerManager $learnerManager,
-        QuizManager $quizManager,
-        Wiki $wiki
+        private readonly CourseManager $courseManager,
+        private readonly CourseFields $courseFields,
+        private readonly EntryManager $entryManager,
+        private readonly FormManager $formManager,
+        private readonly LearnerManager $learnerManager,
+        private readonly QuizManager $quizManager,
+        private readonly ReactionManager $reactionManager,
+        private readonly UrlFormatter $urlFormatter,
+        private readonly LmsConfig $config,
     ) {
-        $this->courseManager = $courseManager;
-        $this->entryManager = $entryManager;
-        $this->formManager = $formManager;
-        $this->learnerManager = $learnerManager;
-        $this->quizManager = $quizManager;
-        $this->wiki = $wiki;
     }
 
     /**
-     * checkActivityNavigationConditions
-     *
-     * @param mixed $course, $course object or coursetag or null
-     * @param mixed $module, $module object or moduletag or null
-     * @param mixed $activity, $activity object or activitytag or null
-     * @param mixed $conditions, when called from field to avoid infinite loop
-     * @param bool $checkStatus
-     * @param CourseStructure|null $nextCourseStructure
-     * @return ConditionsState
+     * @param Course|string|null              $course
+     * @param Module|string|null              $module
+     * @param Activity|string|null            $activity
+     * @param list<array<string, mixed>>|null $conditions
      */
     public function checkActivityNavigationConditions(
         $course,
         $module,
         $activity,
-        $conditions = [],
+        ?array $conditions = [],
         bool $checkStatus = true,
-        ?CourseStructure $nextCourseStructure = null
+        ?CourseStructure $nextCourseStructure = null,
     ): ConditionsState {
-        /* check params */
         try {
-            $data = $this->checkParams($course, $module, $activity, $conditions);
+            $data = $this->checkParams($course, $module, $activity, $conditions ?? []);
+            if ($data['conditions'] === []) {
+                $data['conditions'] = $this->conditionsOf($data['activity']);
+            }
         } catch (\Throwable $th) {
             $result = new ConditionsState();
             $result->setError();
             $result->addMessage($th->getMessage());
+
             return $result;
         }
 
-        /* get $conditions */
-        if (empty($data['conditions'])) {
-            try {
-                $data = $this->getConditions($data);
-            } catch (\Throwable $th) {
-                $result = new ConditionsState();
-                $result->setError();
-                $result->addMessage($th->getMessage());
-                return $result;
-            }
-        }
-
-        /* clean $data['conditions'] */
-        $data = $this->cleanConditions($data);
-
-        /* check conditions */
+        $data['conditions'] = $this->conditionsInScope($data['conditions'], $data['course'], $data['module']);
         $result = $this->checkConditions($data);
 
         if ($result->getConditionsMet()) {
-            if (is_null($nextCourseStructure)) {
-                $nextCourseStructure = $this->courseManager->getNextActivityOrModule($data['course'], $data['module'], $data['activity']);
-            }
-            /* check status if all is OK*/
-            if (!$nextCourseStructure) {
+            $nextCourseStructure ??= $this->courseManager->getNextActivityOrModule($data['course'], $data['module'], $data['activity']);
+            if ($nextCourseStructure === null) {
                 $result->setError();
-                $result->addMessage('Next activity or module not found in getNextActivityOrModule() for activity: \''.
-                    $data['activity']->getTag().'\'!');
+                $result->addMessage("Next activity or module not found for activity: '{$data['activity']->getTag()}'!");
             } else {
                 if ($checkStatus && !$data['learner']->isAdmin()) {
                     $result = $this->checkStatus($data, $result, $nextCourseStructure);
                 }
                 if ($result->getConditionsMet()) {
-                    $result->setURL($this->wiki->Href(
+                    $result->setURL($this->urlFormatter->href(
                         '',
                         $nextCourseStructure->getTag(),
-                        ['course' => $data['course']->getTag()]+
-                            (($nextCourseStructure instanceof Activity)
-                                ? ['module' => $data['module']->getTag()] : []),
+                        ['course' => $data['course']->getTag()] + ($nextCourseStructure instanceof Activity ? ['module' => $data['module']->getTag()] : []),
                         false
                     ));
                 }
             }
         }
 
-        return $result ;
+        return $result;
     }
 
     /**
-     * passActivityNavigationConditions
-     *
-     * @param mixed $course, $course object or coursetag or null
-     * @param mixed $module, $module object or moduletag or null
-     * @param mixed $activity, $activity object or activitytag or null
-     * @param CourseStructure|null $nextCourseStructure
-     * @return bool
+     * @param Course|string|null   $course
+     * @param Module|string|null   $module
+     * @param Activity|string|null $activity
      */
-    public function passActivityNavigationConditions(
-        $course,
-        $module,
-        $activity,
-        ?CourseStructure $nextCourseStructure = null
-    ): bool {
-        return $this->checkActivityNavigationConditions(
-            $course,
-            $module,
-            $activity,
-            [],
-            false,
-            $nextCourseStructure
-        )->getConditionsMet();
+    public function passActivityNavigationConditions($course, $module, $activity, ?CourseStructure $nextCourseStructure = null): bool
+    {
+        return $this->checkActivityNavigationConditions($course, $module, $activity, [], false, $nextCourseStructure)->getConditionsMet();
     }
 
-    /** checks params
-     * @param mixed $course, $course object or coursetag or null
-     * @param mixed $module, $module object or moduletag or null
-     * @param mixed $activity, $activity object or activitytag or null
-     * @param mixed $conditions, when called from field to avoid infinite loop
-     * @return [] ['course'=>$course,'module=>$module,'activity'=>$activity]
-     */
-    private function checkParams($course, $module, $activity, $conditions): array
+    public function isConditionsEnabled(): bool
     {
-        if (!$course) {
-            throw new \Error('{course} should be defined !');
-        }
-        if (!($course instanceof Course) && !$course = $this->courseManager->getCourse(strval($course))) {
-            throw new \Error('{course} should be a course or a course\'s tag !');
-        }
+        return $this->config->navigationConditionsEnabled();
+    }
 
-        if (!$module) {
-            throw new \Error('{module} should be defined !');
-        }
-        if ($module instanceof Module) {
-            if (!$course->hasModule($module->getTag())) {
-                throw new \Error('{module} \''.$module->getTag().'\' is not a module of the {course} \''.$course->getTag().'\' !');
+    /**
+     * @param Course|string|null         $course
+     * @param Module|string|null         $module
+     * @param Activity|string|null       $activity
+     * @param list<array<string, mixed>> $conditions
+     *
+     * @return array{course: Course, module: Module, activity: Activity, conditions: list<array<string, mixed>>, learner: Learner}
+     */
+    private function checkParams($course, $module, $activity, array $conditions): array
+    {
+        if (!$course instanceof Course) {
+            $course = $course ? $this->courseManager->getCourse((string)$course) : null;
+            if ($course === null) {
+                throw new \Error('{course} should be a course or a course\'s tag !');
             }
-        } elseif (!$module = $this->courseManager->getModule(strval($module))) {
-            throw new \Error('{module} should be a module or a module\'s tag !');
-        } elseif (!$course->hasModule($module->getTag())) {
-            throw new \Error('{module} \''.$module->getTag().'\' is not a module of the {course} \''.$course->getTag().'\' !');
         }
-
-        if (!$activity) {
-            throw new \Error('{activity} should be defined !');
-        }
-
-        if ($activity instanceof Activity) {
-            if (!$module->hasActivity($activity->getTag())) {
-                throw new \Error('{activity} \''.$activity->getTag().'\' is not an activity of the {module} \''.$module->getTag().'\' !');
+        if (!$module instanceof Module) {
+            $module = $module ? $this->courseManager->getModule((string)$module) : null;
+            if ($module === null) {
+                throw new \Error('{module} should be a module or a module\'s tag !');
             }
-        } elseif (!$activity = $this->courseManager->getActivity(strval($activity))) {
-            throw new \Error('{activity} should be an activity or an activity\'s tag !');
-        } elseif (!$module->hasActivity($activity->getTag())) {
-            throw new \Error('{activity} \''.$activity->getTag().'\' is not an activity of the {module} \''.$module->getTag().'\' !');
         }
-
-        if (!$currentLearner = $this->learnerManager->getLearner()) {
+        if (!$course->hasModule($module->getTag())) {
+            throw new \Error("{module} '{$module->getTag()}' is not a module of the {course} '{$course->getTag()}' !");
+        }
+        if (!$activity instanceof Activity) {
+            $activity = $activity ? $this->courseManager->getActivity((string)$activity) : null;
+            if ($activity === null) {
+                throw new \Error('{activity} should be an activity or an activity\'s tag !');
+            }
+        }
+        if (!$module->hasActivity($activity->getTag())) {
+            throw new \Error("{activity} '{$activity->getTag()}' is not an activity of the {module} '{$module->getTag()}' !");
+        }
+        $learner = $this->learnerManager->getLearner();
+        if ($learner === null) {
             throw new \Error('You should be connected to check conditions !');
-        }
-
-        if (!is_array($conditions)) {
-            $conditions = [];
         }
 
         return [
@@ -209,291 +143,153 @@ class ConditionsChecker
             'module' => $module,
             'activity' => $activity,
             'conditions' => $conditions,
-            'learner' => $currentLearner,
+            'learner' => $learner,
         ];
     }
 
-    /** Get conditions
-     * @param array $data ['course'=>$course,'module=>$module,'activity'=>$activity]
-     * @return array ['course'=>$course,'module=>$module,'activity'=>$activity, 'conditions'=>$conditions]
-     */
-    private function getConditions(array $data): array
+    /** @return list<array<string, mixed>> */
+    private function conditionsOf(Activity $activity): array
     {
-        $formId = $data['activity']->getField('id_typeannonce');
-        if (!$form = $this->formManager->getOne($formId)) {
-            throw new \Error('Not possible to get form from $activity[\'id_typeannone\'] for \''.$activity->getTag().'\' !');
-        }
+        $property = $this->courseFields->propertyOfClass($activity->getFormId(), ActivityNavigationField::class);
+        $conditions = $property === null ? null : $activity->getField($property);
 
-        /* search ActivityNavigationField's propertyNmame */
-        foreach ($form['prepared'] as $field) {
-            if ($field instanceof ActivityNavigationField) {
-                $propertyName = $field->getPropertyName();
-                break;
+        return is_array($conditions) ? array_values(array_filter($conditions, 'is_array')) : [];
+    }
+
+    /**
+     * The conditions whose scope, when they have one, names this course (and this module, when the scope names one).
+     *
+     * @param list<array<string, mixed>> $conditions
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function conditionsInScope(array $conditions, Course $course, Module $module): array
+    {
+        return array_values(array_filter($conditions, function (array $item) use ($course, $module) {
+            if (!isset($item['condition'])) {
+                return false;
             }
-        }
-        $data['conditions'] = (isset($propertyName)) ? ($data['activity']->getField($propertyName) ?? []) : [];
-        $data['conditions'] = !is_array($data['conditions']) ? [] : $data['conditions'];
-        return $data;
+            if (!isset($item['scope']) || !is_array($item['scope'])) {
+                return true;
+            }
+            foreach ($item['scope'] as $scope) {
+                if (is_array($scope) && ($scope['course'] ?? null) === $course->getTag()
+                    && (!isset($scope['module']) || $scope['module'] === $module->getTag())) {
+                    return true;
+                }
+            }
+
+            return false;
+        }));
     }
 
-    /**
-     * clean conditions
-     * @param array $data
-     * @return array $data
-     */
-    private function cleanConditions(array $data): array
-    {
-        $data['conditions'] = array_filter($data['conditions'], function ($item) use ($data) {
-            return isset($item['condition']) && (
-                !isset($item['scope']) || !is_array($item['scope']) || (
-                    !empty(array_filter(
-                        $item['scope'],
-                        function ($scope_item) use ($data) {
-                            return isset($scope_item['course']) && $scope_item['course'] == $data['course']->getTag() &&
-                                (!isset($scope_item['module'])||(
-                                    $scope_item['module'] == $data['module']->getTag()
-                                ));
-                        }
-                    ))
-                )
-            );
-        });
-        return $data;
-    }
-
-    /**
-     * check conditions
-     * @param array $data
-     * @return ConditionsState
-     */
+    /** @param array{course: Course, module: Module, activity: Activity, conditions: list<array<string, mixed>>, learner: Learner} $data */
     private function checkConditions(array $data): ConditionsState
     {
         $result = new ConditionsState();
-        if (!empty($data['conditions'])) {
-            foreach ($data['conditions'] as $condition) {
-                switch ($condition['condition']) {
-                    case ActivityNavigationField::LABEL_REACTION_NEEDED:
-                        $result = $this->checkReactionNeeded($data, $result);
-                        break;
-                    case ActivityNavigationField::LABEL_QUIZ_PASSED:
-                        $result = $this->checkQuizPassed($data, $result, $condition[ActivityNavigationField::LABEL_QUIZ_ID]);
-                        break;
-                    case ActivityNavigationField::LABEL_QUIZ_PASSED_MINIMUM_LEVEL:
-                        $result = $this->checkQuizPassedMinimumLevel(
-                            $data,
-                            $result,
-                            $condition[ActivityNavigationField::LABEL_QUIZ_ID],
-                            $condition[ActivityNavigationField::LABEL_QUIZ_MINIMUM_LEVEL]
-                        );
-                        break;
-                    case ActivityNavigationField::LABEL_FORM_FILLED:
-                        $result = $this->checkFormFilled($data, $result, $condition[ActivityNavigationField::LABEL_FORM_ID]);
-                        break;
-                    default:
-                        // unknown condition
-                        $result->setError();
-                        $result->addMessage('condition:\''.$condition['condition'].'\' is unknown  in activity: \''.
-                            $data['activity']->getTag().'\'!');
-                        break;
-                }
+        foreach ($data['conditions'] as $condition) {
+            $quizId = (string)($condition[ActivityNavigationField::LABEL_QUIZ_ID] ?? '');
+            switch ($condition['condition']) {
+                case ActivityNavigationField::LABEL_REACTION_NEEDED:
+                    $this->checkReactionNeeded($data, $result);
+                    break;
+                case ActivityNavigationField::LABEL_QUIZ_PASSED:
+                    $this->checkQuizPassed($data, $result, $quizId, null);
+                    break;
+                case ActivityNavigationField::LABEL_QUIZ_PASSED_MINIMUM_LEVEL:
+                    $this->checkQuizPassed($data, $result, $quizId, (string)($condition[ActivityNavigationField::LABEL_QUIZ_MINIMUM_LEVEL] ?? '0'));
+                    break;
+                case ActivityNavigationField::LABEL_FORM_FILLED:
+                    $this->checkFormFilled($data, $result, (string)($condition[ActivityNavigationField::LABEL_FORM_ID] ?? ''));
+                    break;
+                default:
+                    $result->setError();
+                    $result->addMessage("condition:'{$condition['condition']}' is unknown in activity: '{$data['activity']->getTag()}'!");
             }
         }
+
         return $result;
     }
 
-    /** checkReactionNeeded
-     * @param array $data
-     * @param ConditionsState $result
-     * @return ConditionsState
-     */
-    private function checkReactionNeeded(array $data, ConditionsState $result): ConditionsState
+    /** @param array{course: Course, module: Module, activity: Activity, conditions: list<array<string, mixed>>, learner: Learner} $data */
+    private function checkReactionNeeded(array $data, ConditionsState $result): void
     {
-        // get Reactions
         $pageTag = $data['activity']->getTag();
-        $reactions = $data['learner'] && $this->wiki->services->has(ReactionManager::class)
-            ? $this->wiki->services->get(ReactionManager::class)->getReactions($pageTag, [], $data['learner']->getUserName())
-            : null;
-        if (!empty($reactions)) {
-            $reactions = isset($reactions["reactionField|$pageTag"]['reactions'])
-                ? $reactions["reactionField|$pageTag"]['reactions']
-                : (
-                    isset($reactions[array_key_first($reactions)]['reactions'])
-                    ? $reactions[array_key_first($reactions)]['reactions']
-                    : []
-                );
-        }
-        if (empty($reactions)) {
+        $reactions = $this->reactionManager->getReactions($pageTag, [], $data['learner']->getUsername());
+        $given = $reactions["reactionField|$pageTag"]['reactions'] ?? ($reactions === [] ? [] : (reset($reactions)['reactions'] ?? []));
+        if (empty($given)) {
             $result->setNotOk();
             $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_REACTION_NEEDED_HELP'));
         } else {
             $result->setReactionsNeeded();
         }
-        return $result;
     }
 
-    /** checkQuizPassed
-     * @param array $data
-     * @param ConditionsState $result
-     * @param string $quizId
-     * @return ConditionsState
+    /**
+     * @param array{course: Course, module: Module, activity: Activity, conditions: list<array<string, mixed>>, learner: Learner} $data
      */
-    private function checkQuizPassed(array $data, ConditionsState $result, string $quizId): ConditionsState
+    private function checkQuizPassed(array $data, ConditionsState $result, string $quizId, ?string $minimumLevel): void
     {
-        // get quizResults
         $quizResults = $this->quizManager->getQuizResults(
-            $this->learnerManager->getLearner()->getUserName(),
+            $data['learner']->getUsername(),
             $data['course']->getTag(),
             $data['module']->getTag(),
             $data['activity']->getTag(),
-            !empty($quizId) ? $quizId : null
+            $quizId !== '' ? $quizId : null
         );
-        switch ($quizResults[QuizManager::STATUS_LABEL]) {
-            case QuizManager::STATUS_CODE_OK:
-                break;
-            case QuizManager::STATUS_CODE_NO_RESULT:
-                $result->setNotOk();
-                $result->addMessage(
-                    !empty($quizId)
-                    ? _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP').' \''.$quizId.'\''
-                    : _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP_FOR_ANY')
-                );
-                break;
-            case QuizManager::STATUS_CODE_ERROR:
-            default:
-                $result->setError();
-                $result->addMessage($quizResults[QuizManager::MESSAGE_LABEL]);
-                break;
-        }
-        return $result;
-    }
+        $help = $quizId !== ''
+            ? _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP') . " '$quizId'"
+            : _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP_FOR_ANY');
 
-    /** checkQuizPassedMinimumLevel
-     * @param array $data
-     * @param ConditionsState $result
-     * @param string $quizId
-     * @param string $QuizMinimumLevel
-     * @return ConditionsState
-     */
-    private function checkQuizPassedMinimumLevel(array $data, ConditionsState $result, string $quizId, string $QuizMinimumLevel): ConditionsState
-    {
-        // get quizResults
-        $quizResults = $this->quizManager->getQuizResults(
-            $this->learnerManager->getLearner()->getUserName(),
-            $data['course']->getTag(),
-            $data['module']->getTag(),
-            $data['activity']->getTag(),
-            !empty($quizId) ? $quizId : null
-        );
         switch ($quizResults[QuizManager::STATUS_LABEL]) {
             case QuizManager::STATUS_CODE_OK:
-                // check level
-                $levelPassed= false;
-                foreach ($quizResults[QuizManager::RESULTS_LABEL] as $triple) {
-                    if (floatval($triple[QuizManager::RESULT_LABEL]) >= floatval($QuizMinimumLevel)) {
-                        $levelPassed=true;
+                if ($minimumLevel === null) {
+                    break;
+                }
+                foreach ($quizResults[QuizManager::RESULTS_LABEL] ?? [] as $quizResult) {
+                    if ((float)$quizResult[QuizManager::RESULT_LABEL] >= (float)$minimumLevel) {
+                        return;
                     }
                 }
-                if (!$levelPassed) {
-                    $result->setNotOk();
-                    $result->addMessage(
-                        (
-                            !empty($quizId)
-                            ? _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP').' \''.$quizId.'\''
-                            : _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP_FOR_ANY')
-                        )._t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_MINIMUM_LEVEL_HELP').' '.$QuizMinimumLevel.' %'
-                    );
-                }
+                $result->setNotOk();
+                $result->addMessage($help . _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_MINIMUM_LEVEL_HELP') . ' ' . $minimumLevel . ' %');
                 break;
             case QuizManager::STATUS_CODE_NO_RESULT:
                 $result->setNotOk();
-                $result->addMessage(
-                    (
-                        !empty($quizId)
-                        ? _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP').' \''.$quizId.'\''
-                        : _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_QUIZ_PASSED_HELP_FOR_ANY')
-                    )
-                );
+                $result->addMessage($help);
                 break;
-            case QuizManager::STATUS_CODE_ERROR:
             default:
                 $result->setError();
-                $result->addMessage($quizResults[QuizManager::MESSAGE_LABEL]);
-                break;
+                $result->addMessage((string)($quizResults[QuizManager::MESSAGE_LABEL] ?? ''));
         }
-        return $result;
     }
 
-    /** checkFormFilled
-     * @param array $data
-     * @param ConditionsState $result
-     * @param array $formId
-     * @return ConditionsState
-     */
-    private function checkFormFilled(array $data, ConditionsState $result, string $formId): ConditionsState
+    /** @param array{course: Course, module: Module, activity: Activity, conditions: list<array<string, mixed>>, learner: Learner} $data */
+    private function checkFormFilled(array $data, ConditionsState $result, string $formId): void
     {
-        // get entries
-        $entries = $this->entryManager->search([
-            'formsIds' => [$formId],
-            'user' => $this->learnerManager->getLearner()->getUserName()
-        ]);
+        $entries = $this->entryManager->search(['formsIds' => [$formId], 'user' => $data['learner']->getUsername()]);
         if (empty($entries)) {
             $form = $this->formManager->getOne($formId);
             $result->setNotOk();
-            $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_FORM_FILLED_HELP')
-                    .' \''.(!empty($form) ? $form['bn_label_nature'] : $formId).'\'');
+            $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_FORM_FILLED_HELP') . " '" . ($form['label'] ?? $formId) . "'");
         }
-        return $result;
     }
 
-    /** checkStatus
-     * @param array $data
-     * @param ConditionsState $result
-     * @param CourseStructure $nextCourseStructure
-     * @return ConditionsState
-     */
-    private function checkStatus(array $data, ConditionsState $result, CourseStructure $nextCourseStructure): ConditionsState
+    /** @param array{course: Course, module: Module, activity: Activity, conditions: list<array<string, mixed>>, learner: Learner} $data */
+    private function checkStatus(array $data, ConditionsState $result, CourseStructure $next): ConditionsState
     {
-        if (!empty($data['activity'])) {
-            if ($nextCourseStructure instanceof Module) {
-                if (!$data['learner']->canAccessModule($data['course'], $nextCourseStructure)) {
-                    switch ($nextCourseStructure->getStatus($data['course'])) {
-                        case ModuleStatus::CLOSED:
-                            $result->setNotOk();
-                            $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_MODULE_CLOSED'));
-                            break;
-                        case ModuleStatus::TO_BE_OPEN:
-                            $result->setNotOk();
-                            $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_MODULE_TO_BE_OPEN'));
-                            break;
-                        case ModuleStatus::NOT_ACCESSIBLE:
-                        case ModuleStatus::OPEN:
-                            $result->setNotOk();
-                            $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_MODULE_NOT_ACCESSIBLE'));
-                            break;
-                        default:
-                            $result->setError();
-                            $result->addMessage('The module status \''.$nextCourseStructure->getStatus($data['course']).'\' is not defined !');
-                            break;
-                    }
-                }
-            } elseif ($nextCourseStructure instanceof Activity) {
-                if (!$data['learner']->canAccessModule($data['course'], $data['module'], $nextCourseStructure, false)) {
-                    $result->setNotOk();
-                    $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_ACTIVITY_NOT_ACCESSIBLE'));
-                }
-            }
+        if ($next instanceof Module && !$data['learner']->canAccessModule($data['course'], $next)) {
+            $result->setNotOk();
+            $result->addMessage(match ($next->getStatus($data['course'])) {
+                ModuleStatus::CLOSED => _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_MODULE_CLOSED'),
+                ModuleStatus::TO_BE_OPEN => _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_MODULE_TO_BE_OPEN'),
+                default => _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_MODULE_NOT_ACCESSIBLE'),
+            });
+        } elseif ($next instanceof Activity && !$data['learner']->canAccessActivity($data['course'], $data['module'], $next, false)) {
+            $result->setNotOk();
+            $result->addMessage(_t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_NEXT_ACTIVITY_NOT_ACCESSIBLE'));
         }
 
         return $result;
-    }
-
-
-    /**
-     * return if conditions are enabled
-     * @return bool
-     */
-    public function isConditionsEnabled(): bool
-    {
-        return $this->wiki->config['lms_config']['activity_navigation_conditions_enabled'];
     }
 }

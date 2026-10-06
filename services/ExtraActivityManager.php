@@ -3,267 +3,157 @@
 namespace YesWiki\Lms\Service;
 
 use Carbon\Carbon;
-use YesWiki\Core\Service\TripleStore;
-use YesWiki\Wiki;
-use YesWiki\Lms\ExtraActivityLog ;
-use YesWiki\Lms\ExtraActivityLogs ;
-use YesWiki\Lms\Learner ;
-use YesWiki\Lms\Module ;
-use YesWiki\Lms\Course ;
-use YesWiki\Lms\Service\CourseManager;
-use YesWiki\Lms\Service\DateManager;
+use Symfony\Component\String\Slugger\AsciiSlugger;
+use YesWiki\Kernel\Service\TripleStore;
+use YesWiki\Lms\Entity\Course;
+use YesWiki\Lms\Entity\ExtraActivityLog;
+use YesWiki\Lms\Entity\ExtraActivityLogs;
+use YesWiki\Lms\Entity\Learner;
+use YesWiki\Lms\Entity\Module;
 
+/** Extra activities, one `lms-extra-activity` triple per registered learner, all carrying the same JSON. */
 class ExtraActivityManager
 {
-    protected const LMS_TRIPLE_PROPERTY_NAME_EXTRA_ACTIVITY =  'https://yeswiki.net/vocabulary/lms-extra-activity' ;
+    public const EXTRA_ACTIVITY_PROPERTY = 'https://yeswiki.net/vocabulary/lms-extra-activity';
 
-    protected $tripleStore;
-    protected $wiki;
-    protected $courseManager ;
-    protected $dateManager ;
-
-    /**
-     * LearnerManager constructor
-     *
-     * @param TripleStore $tripleStore the injected TripleStore instance
-     * @param CourseManager $courseManager the injected CourseManager instance
-     * @param DateManager $dateManager the injected CourseManager instance
-     * @param Wiki $wiki
-     */
     public function __construct(
-        TripleStore $tripleStore,
-        CourseManager $courseManager,
-        DateManager $dateManager,
-        Wiki $wiki
+        private readonly TripleStore $tripleStore,
+        private readonly CourseManager $courseManager,
+        private readonly DateManager $dateManager,
     ) {
-        $this->tripleStore = $tripleStore;
-        $this->courseManager = $courseManager;
-        $this->dateManager = $dateManager;
-        $this->wiki = $wiki;
     }
 
-    // TODO : cut in smaller functions
     /**
-     * Save a Extra-activity
-     * @param array $data $_POST data to save
-     * @return bool false if error
+     * Create or replace an extra activity from `title`, `start`, `end`, `course`, `module`, `relatedLink`, `tag` and `registeredLearnerNames`.
+     *
+     * @param array<string, mixed> $data
      */
-    public function saveExtraActivity(array $data): bool
+    public function saveExtraActivity(array $data): string
     {
-        // === START validate data ====
-        if (empty($data['title'])
-                || empty($data['bf_date_debut_evenement'])
-                || empty($data['bf_date_fin_evenement'])
-                || empty($data['course'])
-                || empty($data['registeredLearnerNames'])) {
-            $output = 'Errors in ' . get_class($this) . ' :<br>' ;
-            $output .= (empty($data['title'])) ? 'empty($data[\'title\'])<br>' : '' ;
-            $output .= (empty($data['bf_date_debut_evenement'])) ? 'empty($data[\'bf_date_debut_evenement\'])<br>' : '' ;
-            $output .= (empty($data['bf_date_fin_evenement'])) ? 'empty($data[\'bf_date_fin_evenement\'])<br>' : '' ;
-            $output .= (empty($data['course'])) ? 'empty($data[\'course\'])<br>' : '' ;
-            $output .= (!isset($data['registeredLearnerNames'])) ? 'not isset($data[\'registeredLearnerNames\'])<br>' : '' ;
-            $output .= (isset($data['registeredLearnerNames']) && count($data['registeredLearnerNames']) == 0) ? 'count($data[\'registeredLearnerNames\']) == 0<br>' : '' ;
-            throw new \Exception($output);
+        $learners = $this->learnerNames($data['registeredLearnerNames'] ?? []);
+        $missing = array_keys(array_filter([
+            'title' => empty($data['title']),
+            'start' => empty($data['start']),
+            'end' => empty($data['end']),
+            'course' => empty($data['course']),
+            'registeredLearnerNames' => $learners === [],
+        ]));
+        if ($missing !== []) {
+            throw new \Exception('Missing in extra activity: ' . implode(', ', $missing));
         }
-        // === END validate data ====
 
-        // === START check tag ====
-        if (!empty($data['tag'])) {
-            $extraActivityLogs = $this->getExtraActivityLogsFromLike('%"tag":"' . $data['tag'] . '"%');
-            if (!$extraActivityLogs->has($data['tag'])) {
-                throw new \Exception('Errors in ' . get_class($this) . ' : $data[\'tag\'] defined but not existing in triples' . '<br>');
+        $course = $this->courseManager->getCourse((string)$data['course']);
+        if ($course === null) {
+            throw new \Exception("'{$data['course']}' is not a course");
+        }
+        $module = !empty($data['module']) ? $this->courseManager->getModule((string)$data['module']) : null;
+
+        $tag = trim((string)($data['tag'] ?? ''));
+        if ($tag !== '') {
+            if ($this->getExtraActivityLog($tag) === null) {
+                throw new \Exception("The extra activity '$tag' does not exist");
             }
+            $this->deleteExtraActivity($tag);
         } else {
-            // define new Tag
-            $tmptag = genere_nom_wiki($data['title'], 1);
+            $tag = $this->freeTag((string)$data['title']);
+        }
 
-            // check if tag is a pageName or already exists for this course
-            // get all extra-activities
-            $extraActivityLogs = $this->getExtraActivityLogsFromLike('');
+        $start = new Carbon((string)$data['start']);
+        $end = new Carbon((string)$data['end']);
+        $elapsedTime = $start->diffAsCarbonInterval($end, false);
+        $elapsedTime->invert = 0;
+        $log = new ExtraActivityLog($this->dateManager, $tag, (string)$data['title'], (string)($data['relatedLink'] ?? ''), $start, $elapsedTime, $course, $module);
 
-            $i = 1 ;
-            do {
-                $tag = genere_nom_wiki($tmptag, $i);
-                ++$i;
-            } while ($i < 1000 && $extraActivityLogs->has($tag)) ;
-            if ($extraActivityLogs->has($tag)) {
-                throw new \Exception('Errors in ' . get_class($this) . ' : genere_nom_wiki does not work' . '<br>');
-            } else {
-                $data['tag'] = $tag ;
+        foreach ($learners as $learnerName) {
+            if ($this->tripleStore->create($learnerName, self::EXTRA_ACTIVITY_PROPERTY, (string)json_encode($log), '', '') === 1) {
+                throw new \Exception("Could not register $learnerName to $tag");
             }
         }
-        // === END check tag ====
 
-        // === START format data ====
-        $course = $this->courseManager->getCourse($data['course']);
-        $module = !empty($data['module']) ? $this->courseManager->getModule($data['module']) : null;
+        return $tag;
+    }
 
-        // Date
-        $date = $this->getDateFromData('bf_date_debut_evenement', $data);
-        $endDate = $this->getDateFromData('bf_date_fin_evenement', $data);
-        if (isset($data['bf_date_fin_evenement_allday']) && $data['bf_date_fin_evenement_allday'] == 1) {
-            $endDate->add(1, 'days') ;
-        }
-        $elapsedTime = $date->diffAsCarbonInterval($endDate, false) ;
-        $elapsedTime->invert = false; // to have only positive without warning
-        $extraActivityLog = new ExtraActivityLog(
-            $this->dateManager,
-            $data['tag'],
-            $data['title'],
-            $data['relatedLink'] ?? '',
-            $date,
-            $elapsedTime,
-            $course,
-            $module
-        );
-        // === END format data ====
-
-        // === START remove previous data if existing ====
-        if ($this->getExtraActivityLog($data['tag']) && !$this->deleteExtraActivity($data['tag'])) {
-            throw new \Exception('Errors in ' . get_class($this) . ' when deleting ' . $data['tag'] . '<br>');
-        }
-        // === END remove previous data ====
-
-        // === START save new data ====
-        $errorMessage = '' ;
-        foreach ($data['registeredLearnerNames'] as $learnerName => $value) {
-            if ($value == 1 && (($this->tripleStore->create(
-                $learnerName,
-                self::LMS_TRIPLE_PROPERTY_NAME_EXTRA_ACTIVITY,
-                json_encode($extraActivityLog),
-                '',
-                ''
-            ) > 0))) {// create
-                $errorMessage .= 'Errors in ' . get_class($this) . ' when creating ' . $data['tag'] . ' for ' . $learnerName . '<br>';
+    public function getExtraActivityLogs(Course $course, ?Module $module = null, ?Learner $learner = null): ExtraActivityLogs
+    {
+        $logs = $this->logsMatching('%"course":' . json_encode($course->getTag()) . '%', $learner?->getUsername());
+        $selected = new ExtraActivityLogs();
+        foreach ($logs as $log) {
+            if ($log->getCourse()->getTag() === $course->getTag()
+                && ($module === null ? $log->getModule() === null : $log->getModule()?->getTag() === $module->getTag())) {
+                $selected->set($log);
             }
         }
-        if (!empty($errorMessage)) {
-            throw new \Exception($errorMessage);
+
+        return $selected;
+    }
+
+    public function getExtraActivityLog(string $tag): ?ExtraActivityLog
+    {
+        return $tag === '' ? null : $this->logsMatching('%"tag":' . json_encode($tag) . '%')->get($tag);
+    }
+
+    /** Remove an extra activity, for one learner or for all of them; throws when there is nothing to remove. */
+    public function deleteExtraActivity(string $tag, string $learnerName = ''): bool
+    {
+        $triples = $this->triplesOf($tag, $learnerName === '' ? null : $learnerName);
+        if ($triples === []) {
+            throw new \Exception("Not possible to delete '$tag': it does not exist");
+        }
+        foreach ($triples as $triple) {
+            $this->tripleStore->delete((string)$triple['resource'], self::EXTRA_ACTIVITY_PROPERTY, (string)$triple['value'], '', '');
         }
 
-        // === END save new data ====
         return true;
     }
 
-    private function getDateFromData(string $prefix, array $data): ?Carbon
+    /**
+     * @return list<string>
+     */
+    private function learnerNames(mixed $value): array
     {
-        $date = $data[$prefix];
-        if (isset($data[$prefix . '_allday']) && $data[$prefix . '_allday'] == 0) {
-            $date .= ' ' . ($data[$prefix . '_hour'] ?? '00') . ':' ;
-            $date .=  ($data[$prefix . '_minutes'] ?? '00') . ':00' ;
+        if (!is_array($value)) {
+            return [];
         }
-        return new Carbon($date) ;
+        $names = array_is_list($value) ? $value : array_keys(array_filter($value, fn ($checked) => in_array($checked, [1, '1', true, 'true'], true)));
+
+        return array_values(array_unique(array_filter(array_map(fn ($name) => is_scalar($name) ? trim((string)$name) : '', $names))));
     }
 
-    /**
-     * Get the Extra-activities of a courseStructure
-     * @param Course @course
-     * @param Module @module (optional)
-     * @param Learner @learner (optional)
-     * @return ExtraActivityLogs the courseStructure's extraActivityLogs
-     */
-    public function getExtraActivityLogs(Course $course, ?Module $module = null, ?Learner $learner = null): ExtraActivityLogs
+    private function freeTag(string $title): string
     {
-        $like = '%"course":"' . $course->getTag() . '"';
-        if (!is_null($module)) {
-            $like .= '%"module":"' . $module->getTag() . '"%';
-        } else {
-            $like .= '}%';
+        $base = (new AsciiSlugger())->slug($title)->lower()->toString() ?: 'extra-activity';
+        $existing = $this->logsMatching('%');
+        $tag = $base;
+        for ($i = 2; $existing->has($tag); $i++) {
+            $tag = "$base-$i";
         }
-        return $this->getExtraActivityLogsFromLike($like, ($learner) ? $learner->getUsername() : '') ;
+
+        return $tag;
     }
 
-    /**
-     * Get a Extra-activity from tag
-     * @param string $tag tag of the ExtraActivityLog
-     * @return ExtraActivityLog|null return null if empty tag
-     */
-    public function getExtraActivityLog(string $tag): ?ExtraActivityLog
+    private function logsMatching(string $like, ?string $learnerName = null): ExtraActivityLogs
     {
-        if (empty($tag)) {
-            return null;
-        }
-        $like = '%"tag":"' . $tag . '"%';
-        $extraActivityLogs = $this->getExtraActivityLogsFromLike($like) ;
-        return $extraActivityLogs->get($tag) ;
-    }
-
-    /**
-     * Get extra-activitylogs from like query
-     * @param string $like query to send to TripleStore->getMatching
-     * @param string $learnerName
-     * @return ExtraActivityLogs the courseStructure's extraActivityLogs
-     */
-    private function getExtraActivityLogsFromLike(string $like, string $learnerName = ''): ExtraActivityLogs
-    {
-        $results = $this->tripleStore->getMatching(
-            (empty($learnerName) ? null : $learnerName),
-            self::LMS_TRIPLE_PROPERTY_NAME_EXTRA_ACTIVITY,
-            $like,
-            (empty($learnerName) ? 'LIKE' : '='),
-            '=',
-            'LIKE'
-        );
-
-        $extraActivityLogs = new ExtraActivityLogs() ;
-        if ($results) {
-            foreach ($results as $result) {
-                $extraActivityLog = ExtraActivityLog::createFromJSON(
-                    $result['value'],
-                    $this->courseManager,
-                    $this->dateManager
-                );
-                if ($extraActivityLog) {
-                    if (!$extraActivityLogs->add($extraActivityLog)) {
-                        // already present
-                        $extraActivityLog = $extraActivityLogs->get($extraActivityLog->getTag());
-                    };
-                    $extraActivityLog->addLearnerName($result['resource']) ;
-                }
+        $logs = new ExtraActivityLogs();
+        foreach ($this->tripleStore->getMatching($learnerName, self::EXTRA_ACTIVITY_PROPERTY, $like, '=', '=', 'LIKE') as $triple) {
+            $log = ExtraActivityLog::createFromJSON((string)$triple['value'], $this->courseManager, $this->dateManager);
+            if ($log === null) {
+                continue;
             }
+            if (!$logs->add($log)) {
+                $log = $logs->get($log->getTag()) ?? $log;
+            }
+            $log->addLearnerName((string)$triple['resource']);
         }
-        return $extraActivityLogs ;
+
+        return $logs;
     }
 
-
-    /**
-     * delete the Extra-activities of a courseStructure
-     * @param string $tag tag of the ExtraActivityLog
-     * @param string $learnerName (optional), if not present, delete for all learners
-     * @return bool false in cas of error
-     */
-    public function deleteExtraActivity(string $tag, string $learnerName = ''): bool
+    /** @return list<array<string, mixed>> */
+    private function triplesOf(string $tag, ?string $learnerName): array
     {
-        $like = '%"tag":"' . $tag . '"%';
-        $results = $this->tripleStore->getMatching(
-            (empty($learnerName) ? null : $learnerName),
-            self::LMS_TRIPLE_PROPERTY_NAME_EXTRA_ACTIVITY,
-            $like,
-            (empty($learnerName) ? 'LIKE' : '='),
-            '=',
-            'LIKE'
-        );
-
-        if (!$results) {
-            throw new \Exception('Errors in ' . get_class($this) . ' : not possible to delete tag : "' . $tag . '" because not existing <br>');
-        }
-
-        $errorMessage = '';
-        foreach ($results as $result) {
-            if ($this->tripleStore->delete(
-                $result['resource'],
-                self::LMS_TRIPLE_PROPERTY_NAME_EXTRA_ACTIVITY,
-                $result['value'],
-                '',
-                ''
-            ) != 0) {
-                // error but continue deleting others before throwing error
-                $errorMessage .= 'Errors in ' . get_class($this) . ' : error when deleting tag : "' . $tag . '" in TripleStore<br>'  ;
-            };
-        }
-        if (!empty($errorMessage)) {
-            throw new \Exception($errorMessage);
-        }
-        return true ;
+        return array_values(array_filter(
+            $this->tripleStore->getMatching($learnerName, self::EXTRA_ACTIVITY_PROPERTY, '%"tag":' . json_encode($tag) . '%', '=', '=', 'LIKE'),
+            fn (array $triple) => (json_decode((string)$triple['value'], true)['tag'] ?? null) === $tag
+        ));
     }
 }

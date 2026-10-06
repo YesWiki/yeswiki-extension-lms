@@ -1,0 +1,6 @@
+{% extends '@lms/_layout.twig' %}
+{% set contentClass = 'lms-module-content' %}
+{% block content %}
+  <h1 class="lms-module-title">{{ entry.title }}</h1>
+  {% for fieldHtml in fieldsHtml %}{{ fieldHtml|raw }}{% endfor %}
+{% endblock %}

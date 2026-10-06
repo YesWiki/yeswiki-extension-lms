@@ -1,197 +1,116 @@
 <?php
 
-use Carbon\CarbonInterval;
-use YesWiki\Core\Service\UserManager;
+namespace YesWiki\Lms\Handler;
+
 use YesWiki\Core\YesWikiHandler;
-use YesWiki\Lms\Activity;
-use YesWiki\Lms\Service\LearnerDashboardManager;
-use YesWiki\Lms\Course;
-use YesWiki\Lms\Learner;
-use YesWiki\Lms\Module;
+use YesWiki\Identity\Service\UserManager;
+use YesWiki\Kernel\Performable\RegisteredHandler;
+use YesWiki\Kernel\Service\PageContext;
+use YesWiki\Kernel\Service\Redirector;
+use YesWiki\Kernel\Service\UrlFormatter;
+use YesWiki\Lms\Entity\Activity;
+use YesWiki\Lms\Entity\Course;
+use YesWiki\Lms\Entity\Learner;
+use YesWiki\Lms\Entity\Module;
 use YesWiki\Lms\Service\CourseManager;
 use YesWiki\Lms\Service\DateManager;
+use YesWiki\Lms\Service\LearnerDashboardManager;
 use YesWiki\Lms\Service\LearnerManager;
 
-class UpdateElapsedTimeHandler extends YesWikiHandler
+/** `/Page/updateelapsedtime?course=…&module=…[&activity=…]`: the time a learner says they spent, asked then saved. */
+class UpdateElapsedTimeHandler extends YesWikiHandler implements RegisteredHandler
 {
-    protected $userManager;
-    protected $courseManager;
-    protected $learnerManager;
-    protected $learnerDashboardManager;
-    protected $dateManager;
-
-    public function run()
+    public static function performableName(): string
     {
-        $this->userManager = $this->getService(UserManager::class);
-        $this->courseManager = $this->getService(CourseManager::class);
-        $this->learnerManager = $this->getService(LearnerManager::class);
-        $this->learnerDashboardManager = $this->getService(LearnerDashboardManager::class);
-        $this->dateManager = $this->getService(DateManager::class);
-
-        // user connected ?
-        if (!$this->userManager->getLoggedUser()) {
-            // not connected
-            return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                'type' => 'danger',
-                'message' => _t('LMS_LOGGED_USERS_ONLY_HANDLER') . ' (exportdashboardcsv)'
-            ]);
-        }
-        // check validity for user (only for admins)
-        $learnerName = null;
-        if (isset($_GET['learner']) && $this->wiki->UserIsAdmin()) {
-            $learnerName = isset($_GET['learner']) ? $_GET['learner'] : null;
-            if (empty($this->userManager->getOneByName($learnerName))) {
-                return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                    'type' => 'danger',
-                    'message' => "In params, the user '$learnerName' does not exist"
-                ]);
-            }
-        }
-        // get learner (if null, set elapsed time for current learner)
-        $learner = $this->learnerManager->getLearner($learnerName);
-        // get course
-        $courseTag = $_GET['course'];
-        if (!empty($courseTag)) {
-            $course = $this->courseManager->getCourse($courseTag);
-            if (!$course) {
-                return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                    'type' => 'danger',
-                    'message' => "In params, the course '$courseTag' is not a course"
-                ]);
-            }
-        } else {
-            return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                'type' => 'danger',
-                'message' => 'The parameter \'course\' is required'
-            ]);
-        }
-        // get module
-        $moduleTag = $_GET['module'];
-        if (!empty($moduleTag)) {
-            $module = $this->courseManager->getModule($moduleTag);
-            if (!$module) {
-                return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                    'type' => 'danger',
-                    'message' => "In params, the module '$moduleTag' is not a module"
-                ]);
-            }
-            if (!$course->hasModule($moduleTag)) {
-                return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                    'type' => 'danger',
-                    'message' => "In params, the module '$moduleTag' is a module but not a module of course '$courseTag'"
-                ]);
-            }
-        } else {
-            return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                'type' => 'danger',
-                'message' => 'The parameter \'module\' is required'
-                ]);
-        }
-        // get activity
-        $activityTag = $_GET['activity'] ?? null;
-        if (!empty($activityTag)) {
-            $activity = $this->courseManager->getActivity($activityTag);
-            if (!$activity) {
-                return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                    'type' => 'danger',
-                    'message' => "In params, the activity '$activityTag' is not an activity"
-                ]);
-            }
-            if (!$module->hasActivity($activityTag)) {
-                return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                    'type' => 'danger',
-                    'message' => "In params, the activity '$activityTag' is an activity but not an activity of module '$moduleTag'"
-                ]);
-                return $this->renderErrorMsg();
-            }
-        } else {
-            $activity = null;
-        }
-        // check if the needed parameters are defined
-        if (!$learner || !$course || !$module) {
-            return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                'type' => 'danger',
-                'message' => 'The GET parameters \'learner\', \'course\' and \'module\' need to be defined'
-                ]);
-        }
-
-        if (isset($_POST['elapsedtime'])) {
-            // update mode
-            return $this->renderUpdate($learner, $course, $module, $activity);
-        }
-        // render form to ask new value
-        return $this->renderForm($learner, $course, $module, $activity);
+        return 'updateelapsedtime';
     }
 
-    private function renderUpdate(Learner $learner, Course $course, Module $module, ?Activity $activity): string
+    public function run(): string
     {
-        // get elapsedtime
-        if (isset($_POST['elapsedtime'])) {
-            if (!ctype_digit($_POST['elapsedtime']) && (intval($_POST['elapsedtime']) != 0)) {
-                return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                    'type' => 'danger',
-                    'message' => 'The GET parameter \'elapsedtime\' must be a positive integer'
-                ]);
+        $learnerManager = $this->getService(LearnerManager::class);
+        $current = $learnerManager->getLearner();
+        if ($current === null) {
+            return $this->error(_t('LMS_LOGGED_USERS_ONLY_HANDLER') . ' (updateelapsedtime)');
+        }
+        $query = $this->getRequest()->query;
+        $learner = $current;
+        $asked = trim((string)$query->get('learner', ''));
+        if ($asked !== '' && $current->isAdmin()) {
+            if ($this->getService(UserManager::class)->getOneByName($asked) === null) {
+                return $this->error("In params, the user '$asked' does not exist");
             }
-            $elapsedTime = $this->dateManager->createIntervalFromMinutes(intval($_POST['elapsedtime']));
-        } else {
-            return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                'type' => 'danger',
-                'message' => 'The parameter \'elapsedtime\' is required'
-                ]);
+            $learner = $learnerManager->getLearner($asked) ?? $current;
         }
-        // update value
-        if ($elapsedTime->totalMinutes == 0) {
-            // reset elapsed time
-            $updateResult = $this->learnerManager->resetElapsedTimeForLearner($learner, $course, $module, $activity);
-        } else {
-            $updateResult = $this->learnerManager->saveElapsedTimeForLearner($learner, $course, $module, $activity, $elapsedTime);
-        }
-        if (!$updateResult) {
-            return $this->twig->renderInSquelette('@templates/alert-message-with-back.twig', [
-                'type' => 'danger',
-                'message' => 'The update of elapsed time for course \'' . $course->getTag() .
-                    '\', module \'' . $module->getTag() . '\', ' . (!empty($activity) ? 'activity \'' . $activity->getTag() . '\'' : '') .
-                    ' and elapsed time \'' . $elapsedTime . '\' minutes has not worked !'
-                ]);
-        }
-        // redirect to page
-        $this->wiki->Redirect($this->wiki->Href('', '', $this->extractPreviousParams(), false));
-    }
 
-    private function renderForm(Learner $learner, Course $course, Module $module, ?Activity $activity): string
-    {
-        // get all courses
-        $courses = $this->courseManager->getAllCourses();
-        $coursesStat = $this->learnerDashboardManager->processCoursesStat($courses, $learner);
+        $courseManager = $this->getService(CourseManager::class);
+        $courseTag = trim((string)$query->get('course', ''));
+        $course = $courseTag !== '' ? $courseManager->getCourse($courseTag) : null;
+        if ($course === null) {
+            return $this->error($courseTag === '' ? "The parameter 'course' is required" : "In params, the course '$courseTag' is not a course");
+        }
+        $moduleTag = trim((string)$query->get('module', ''));
+        $module = $moduleTag !== '' ? $course->getModule($moduleTag) : null;
+        if ($module === null) {
+            return $this->error($moduleTag === '' ? "The parameter 'module' is required" : "In params, the module '$moduleTag' is not a module of course '$courseTag'");
+        }
+        $activityTag = trim((string)$query->get('activity', ''));
+        $activity = null;
+        if ($activityTag !== '') {
+            $activity = $module->getActivity($activityTag);
+            if ($activity === null) {
+                return $this->error("In params, the activity '$activityTag' is not an activity of module '$moduleTag'");
+            }
+        }
 
-        $output = $this->wiki->header();
-        $previousparams = $this->extractPreviousParams();
-        $output .= $this->render('@lms/learner-update-elapsed-time.twig', [
+        if ($this->getRequest()->request->has('elapsedtime')) {
+            return $this->update($learner, $course, $module, $activity);
+        }
+
+        return $this->renderFullPage('@lms/learner-update-elapsed-time.twig', [
             'learner' => $learner,
             'course' => $course,
             'module' => $module,
             'activity' => $activity,
-            'previousparams' => $previousparams,
-            'tag' => $this->wiki->GetPageTag(),
-            'coursesStat' => $coursesStat
+            'previousparams' => $this->previousParams(),
+            'tag' => $this->getService(PageContext::class)->getTag(),
+            'coursesStat' => $this->getService(LearnerDashboardManager::class)->processCoursesStat([$course], $learner),
         ]);
-        $output .= $this->wiki->footer();
-        return $output;
     }
 
-    private function extractPreviousParams(): array
+    private function update(Learner $learner, Course $course, Module $module, ?Activity $activity): string
     {
-        if (isset($_GET['previousparams'])) {
-            $previousparams = explode(',', $_GET['previousparams']);
-            if ($previousparams) {
-                $params = [];
-                foreach ($previousparams as $paramName) {
-                    $params[$paramName] = $_GET[$paramName];
-                }
-                return $params;
+        $minutes = trim((string)$this->getRequest()->request->get('elapsedtime', ''));
+        if (!ctype_digit($minutes)) {
+            return $this->error("The parameter 'elapsedtime' must be a positive integer");
+        }
+        $learnerManager = $this->getService(LearnerManager::class);
+        $saved = (int)$minutes === 0
+            ? $learnerManager->resetElapsedTimeForLearner($learner, $course, $module, $activity)
+            : $learnerManager->saveElapsedTimeForLearner($learner, $course, $module, $activity, $this->getService(DateManager::class)->createIntervalFromMinutes((int)$minutes));
+        if (!$saved) {
+            return $this->error("The update of elapsed time for course '{$course->getTag()}', module '{$module->getTag()}'"
+                . ($activity ? ", activity '{$activity->getTag()}'" : '') . " and elapsed time '$minutes' minutes has not worked !");
+        }
+        $this->getService(Redirector::class)->redirect($this->getService(UrlFormatter::class)->href('', '', $this->previousParams(), false));
+    }
+
+    /** @return array<string, string> */
+    private function previousParams(): array
+    {
+        $query = $this->getRequest()->query;
+        $params = [];
+        foreach (array_filter(explode(',', (string)$query->get('previousparams', ''))) as $name) {
+            $value = $query->get($name);
+            if (is_scalar($value)) {
+                $params[$name] = (string)$value;
             }
         }
-        return [];
+
+        return $params;
+    }
+
+    private function error(string $message): string
+    {
+        return $this->renderFullPage('@core/alert-message-with-back.twig', ['type' => 'danger', 'message' => htmlspecialchars($message)]);
     }
 }

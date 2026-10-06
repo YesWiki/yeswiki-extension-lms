@@ -1,47 +1,25 @@
-{% from "@lms/datetime-macros.twig" import displayTime %}
-<div class="panel panel-lms-dashboard panel-heading dashboard-activity-frame">
-  <div class="panel-title">
-    {{ activity.title }}
-    {% if activitiesStat[activity.tag].started %}
-      <a class="btn btn-default btn-xs modalbox" data-size="modal-lg" title="{{ _t('LMS_ACTIVITY_PREVIEW') ~ " " ~ activity.title|e }}"
-      href="{{ url({tag: activity.tag}) }}">
-      <i class="fas fa-eye"></i>
-      </a>
-    {% else %}
-      <div class="btn btn-default btn-xs"
-        title="{{ _t('LMS_ACTIVITY_PREVIEW_NOT_POSSIBLE')  ~ activity.title|e }}">
-          <i class="fas fa-eye-slash"></i>
-      </div>
-    {% endif %}
-  </div>
-  <div class="finished-ratio">
-    <span title="{{ _t('LMS_DASHBOARD_PROGRESS') }}">
-    <span class="label-icon"><i class="fa fa-tasks"></i></span>
-      {% if activitiesStat[activity.tag].started %}
-        {{ activitiesStat[activity.tag].finished ? _t('LMS_DASHBOARD_FINISHED_F') :  _t('LMS_DASHBOARD_IN_COURSE')}}
+{% from '@lms/datetime-macros.twig' import displayTime %}
+{% set stat = activitiesStat[activity.tag] %}
+<div class="lms-panel lms-panel--activity">
+  <div class="lms-panel__heading">
+    <span class="lms-panel__title">
+      {{ activity.displayedTitle }}
+      {% if stat.started %}
+        <a class="yw-btn yw-btn--sm modalbox" data-size="modal-lg" title="{{ _t('LMS_ACTIVITY_PREVIEW') }} {{ activity.title }}" href="{{ url({tag: activity.tag}) }}">{{ icon('eye') }}</a>
       {% else %}
-        ----
+        <span class="yw-btn yw-btn--sm lms-disabled" title="{{ _t('LMS_ACTIVITY_PREVIEW_NOT_POSSIBLE') }}{{ activity.title }}">{{ icon('eye-off') }}</span>
       {% endif %}
     </span>
+    <span class="lms-stat" title="{{ _t('LMS_DASHBOARD_PROGRESS') }}">
+      {{ icon('list-check', 'lms-stat__icon lms-stat__icon--done') }}
+      {% if stat.started %}{{ stat.finished ? _t('LMS_DASHBOARD_FINISHED_F') : _t('LMS_DASHBOARD_IN_COURSE') }}{% else %}----{% endif %}
+    </span>
+    {% if display_activity_elapsed_time and stat.finished %}
+      <span class="lms-stat" title="{{ _t('LMS_DASHBOARD_ELAPSEDTIME') }}">
+        {{ icon('hourglass', 'lms-stat__icon') }} {{ stat.elapsedTime ? displayTime(stat.elapsedTime) : '----' }}
+        <a class="yw-btn yw-btn--sm" href="{{ url({tag: '', handler: 'updateelapsedtime', params: {learner: learner.username, course: course.tag, module: module.tag, activity: activity.tag, previousparams: previousparamskeys}}) }}" title="{{ _t('LMS_UPDATE_ELAPSED_TIME_UPDATE') }}">{{ icon('edit') }}</a>
+      </span>
+    {% endif %}
+    {{ include('@lms/learner-dashboard-date.twig', {dateTime: stat.firstAccessDate}) }}
   </div>
-  {% if display_activity_elapsed_time and activitiesStat[activity.tag].finished %}
-    <div class="estimated-time">
-      <span title="{{ _t('LMS_DASHBOARD_ELAPSEDTIME') }}">
-        <span class="label-icon"><i class="fas fa-hourglass-half fa-fw"></i></span>
-          {% if activitiesStat[activity.tag].elapsedTime %}
-            {{ displayTime(activitiesStat[activity.tag].elapsedTime) }}
-          {% else %}
-              ----
-          {% endif %}
-          <a class="btn btn-xs btn-default no-collapsable"
-              href="{{ url({tag:'',
-                            handler:'UpdateElapsedTime',
-                            params:{learner:learner.username,course:course.tag,module:module.tag,activity:activity.tag,previousparams:previousparamskeys}}) }}" 
-              title="{{ _t('LMS_UPDATE_ELAPSED_TIME_UPDATE') }}">
-          <i class="fa fa-edit"></i></a>
-      </span> 
-    </div>
-  {% endif %}
-  {% set dateTime = activitiesStat[activity.tag].firstAccessDate %}
-  {{ include('@lms/learner-dashboard-date.twig') }}
 </div>

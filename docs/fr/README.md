@@ -1,90 +1,77 @@
-# Extension LMS (Learning Management System)
+# Extension LMS (plateforme d'apprentissage)
 
-C'est une extension [YesWiki](https://yeswiki.net) qui permet d'utiliser YesWiki comme une plateforme d'apprentissage (LMS : Learning Management System).
+Une extension [YesWiki](https://yeswiki.net) qui fait de YesWiki une plateforme d'apprentissage (LMS : Learning Management System).
 
-!> Attention — Ceci est une extension de YesWiki. Elle ne fait pas partie du cœur officiellement maintenu de YesWiki.
+!> Ceci est une extension de YesWiki. Elle ne fait pas partie du cœur officiellement maintenu de YesWiki.
 
 ## Installation
 
-  1) Copiez l'extension dans votre dossier tools ou installez-la depuis la page [`GererMisesAJour`](?GererMisesAJour ':ignore') sur votre YesWiki.
-  2) Une fois l'installation automatique terminée sans erreur, bien cliquer sur "Finaliser la mise à jour", ou sinon taper [`/update`](?GererMisesAJour/update ':ignore') à la fin de l'url d'une page. Ceci terminera la mise à jour du module LMS.
+Installez l'extension `lms` depuis l'écran [`/admin/updates`](?admin/updates ':ignore') : l'installer l'active, et les migrations qui suivent créent ce dont elle a besoin. En ligne de commande :
 
-_Exemple : `https://www.example.com/?GererMisesAJour/update`_
+```sh
+./yeswicli extension:enable lms
+./yeswicli migrate
+```
+
+La migration crée, seulement quand ils manquent :
+
+- la liste `ListeOuiNonLms` (oui / non) ;
+- les formulaires « LMS Activité » (1201), « LMS Module » (1202), « LMS Parcours » (1203) et « LMS Feuille d'émargement » (1204) ;
+- les pages `PageMenuLms` (le menu affiché à gauche des activités), `ProgressDashboard` et `LearnerDashboard`.
 
 ## Utilisation
 
-  1) Rendez-vous sur la page [`BazaR`](?BazaR ':ignore') de votre YesWiki
-  2) Ajoutez des activités LMS en ajoutant des fiches au formulaire ID = 1201.
-  3) Ajoutez ensuite des modules LMS en ajoutant des fiches au formulaire ID = 1202.
-  4) Ajoutez ensuite un parcours LMS en ajoutant un fiche au formulaire ID = 1203.
-  5) Notez l'url de ce parcours. Vous pouvez l'indiquer sur votre liste de parcours.
+1. Ajoutez des activités en ajoutant des fiches au formulaire « LMS Activité ».
+2. Ajoutez des modules au formulaire « LMS Module », en y choisissant leurs activités dans l'ordre.
+3. Ajoutez un parcours au formulaire « LMS Parcours », en y choisissant ses modules dans l'ordre.
+4. La fiche du parcours présente ses modules ; on y entre par le bouton « Commencer ».
 
-## Fonctionnalité d'import pour les administrateurices système
+Les activités, modules et parcours sont affichés par les vues de fiche `fiche-1201.twig`, `fiche-1202.twig` et `fiche-1203.twig` de l'extension. Pour en changer la présentation, recopiez-en une dans `custom/templates/core/`. Si vous changez les identifiants des formulaires dans la configuration, renommez ces fichiers en conséquence.
 
-L'extension permet l'import de parcours depuis d'autres wikis.
+### Composants
 
-Elle s'utilise en ligne de commande uniquement, il vous faut donc un accès en SSH à votre serveur.
-
-Pour l'utiliser, il vous faut:
-
-  1) L'URL vers le wiki depuis lequel importer
-  2) Un token d'API de ce wiki
-
-Il est possible de créer un token d'API pour un wiki simplement en ajoutant les lignes suivantes au `wakka.config.php`
-
-```php
-  'api_allowed_keys' =>
-  [
-    'nom-du-token' => 'token-a-garder-secret',
-  ],
-```
-
-Depuis la racine du wiki, utiliser la commande suivante :
-*(en étant identifié avec le bon utilisateur ou en prefixant les commandes avec par exemple pour le user www-data `sudo -u www-data `)*
-
-```sh
-php tools/lms/commands/console lms:import-courses URL-DISTANTE TOKEN
-```
-
-Vous serez ensuite guidé interactivement
-
-Il existe d'autres options plus avancées, il est possible d'obtenir leur documentation
-
-```sh
-php tools/lms/commands/console lms:import-courses -h
-```
-
-### Importation des vidéos vers une instance peertube
-
-Il est possible d'importer les vidéos vers une instance peertube, pour cela, il faut que les paramètres suivants soient renseignés dans le `wakka.config.php`
-
-```php
-'peertube_url' => 'URL de l\'instance',
-'peertube_user' => 'Utilisateur',
-'peertube_password' => 'Mot de passe en clair de l\'utilisateur',
-'peertube_channel' => 'Chaine qui republie',
-```
-
-## Configuration avancée des commentaires
-
-L'extension LMS peut être utilisée avec des commentaires. Plusieurs types de commentaires sont possibles :
-
-|**Type**|**Usage**|
+| Composant | Ce qu'il affiche |
 |:-|:-|
-|_vide_|usage des commentaires de YesWiki|
-|`yeswiki`|usage des commentaires de YesWiki|
-|`discourse`|_nom réservé pour des applications futures, pas encore implémentées, => usage des commentaires de YesWiki_|
-|`external_humhub`|utilisation du logiciel [HumHub](https://www.humhub.com) en mode externe|
-|`embedded_humhub`|utilisation du logiciel [HumHub](https://www.humhub.com) en mode embarqué|
+| `{{coursemenu}}` | les modules du parcours, celui de la page déplié en activités (paramètres `moduledebut`, `modulefin`) |
+| `{{learnerdashboard}}` | la progression d'un·e apprenant·e dans chaque parcours ; les admins choisissent qui (`selectuser="false"` pour voir le sien) |
+| `{{progressdashboard}}` | pour les admins : qui a terminé chaque module et chaque activité d'un parcours (`?course=…`, `?module=…`) |
+| `{{quizresults}}` | pour les admins : les résultats des quiz (`course`, `module`, `activity`, `quizId`, `learner`, `onlybest`, `noadmins`, `rawdata`) |
 
-Cette configuration se fait en modifiant le paramètre `comments_handler` dans la page [`GererConfig`](?GererConfig ':ignore') de votre wiki, dans la rubrique `Droits d'accès`.
+Les handlers `/exportdashboardcsv` (le tableau de bord d'un·e apprenant·e en CSV), `/updateelapsedtime` (corriger le temps passé) et `/lmsraw` (le contenu d'une activité en texte brut) complètent les tableaux de bord.
 
-### Configuration des commentaires avec [HumHub](https://www.humhub.com)
+### Où est enregistrée la progression
 
-Pour pouvoir utiliser les commentaires avec [HumHub](https://www.humhub.com), il est nécessaire d'ajouter un lien vers une librairie dédiée javascript : <https://gitlab.com/cuzy/humhub-modules-external-websites>.
+Chaque module ou activité ouvert par un·e apprenant·e est un triple `https://yeswiki.net/vocabulary/progress` dont la valeur est un JSON (`course`, `module`, `activity`, `log_time`, éventuellement `elapsed_time`). Les résultats de quiz sont des triples `https://yeswiki.net/vocabulary/lms-quiz-results`, les activités supplémentaires des triples `https://yeswiki.net/vocabulary/lms-extra-activity`. Ce sont les mêmes que sous Doryphore : un wiki mis à jour garde ses progressions.
 
-Dans le cas de l'usage du mode `embedded_humhub`, une personnalisation du template `fiche-1201.tpl.html` est nécessaire en recopiant le fichier `tools/lms/templates/bazar/fiche-1201.tpl.html` dans le dossier `custom/templates/bazar/fiche-1201.tpl.html` et en y ajoutant les liens vers le javascript.
+### API
 
-La documentation de cette librairie est accessible ici : <https://gitlab.com/cuzy/humhub-modules-external-websites/-/tree/master/docs#external-websites>.
+`/api/lms` décrit les routes : lire, enregistrer et supprimer des résultats de quiz, et savoir si l'apprenant·e connecté·e remplit les conditions de passage d'une activité.
 
-?> TODO : ajouter un exemple de code à personnaliser dans `fiche-1201.tpl.html`
+## Configuration
+
+Les paramètres sont dans `lms_config`, modifiables depuis l'écran de configuration :
+
+| Paramètre | Défaut | Rôle |
+|:-|:-|:-|
+| `activity_form_id`, `module_form_id`, `course_form_id`, `attendance_sheet_form_id` | 1201, 1202, 1203, 1204 | identifiants des formulaires |
+| `extra_activity_enabled` | false | activités supplémentaires (ateliers, webinaires) dans les tableaux de bord |
+| `activity_navigation_conditions_enabled` | false | conditions de passage (réaction, quiz, fiche remplie) |
+| `save_progress_for_admins` | false | enregistrer aussi la progression des admins |
+| `display_activity_title` | true | afficher le titre en tête de chaque activité |
+| `tabs_enabled` | false | `MonActivite2`, `MonActivite3` comptent comme `MonActivite` |
+| `module_image_size_in_course` | 400 | taille des images des modules sur la fiche du parcours |
+| `use_only_custom_elapsed_time`, `display_activity_elapsed_time` | false, true | temps affichés dans le tableau de bord de l'apprenant·e |
+| `show_activities_without_context_or_learner` | true | afficher une activité hors de tout parcours |
+| `learner_form_id`, `learner_mail_field` | 1000, bf_mail | fiche de profil des apprenant·es, quand il y en a une |
+| `progress_dashboard_filters` | | champs de la fiche de profil proposés comme filtres du tableau de bord des progressions, séparés par des virgules |
+
+## Import depuis un autre wiki (administrateurices système)
+
+L'extension importe des parcours, avec leurs modules et leurs activités, depuis un autre YesWiki qui a l'extension LMS. Il faut un accès en ligne de commande au serveur, l'URL du wiki distant et, si son API n'est pas publique, un de ses tokens d'API (`api_allowed_keys` dans sa configuration).
+
+```sh
+./yeswicli lms:import-courses URL-DISTANTE TOKEN
+./yeswicli lms:import-courses -h
+```
+
+La commande vous guide ensuite. Les vidéos peuvent être recopiées sur une instance PeerTube si `peertube_url`, `peertube_user`, `peertube_password` et `peertube_channel` sont renseignés dans `yeswiki.config.php`.

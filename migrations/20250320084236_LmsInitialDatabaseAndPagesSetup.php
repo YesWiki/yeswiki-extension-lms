@@ -1,52 +1,54 @@
 <?php
 
-use YesWiki\Bazar\Service\FormManager;
-use YesWiki\Core\Service\PageManager;
-use YesWiki\Core\Service\TripleStore;
+use YesWiki\Content\Service\FormManager;
+use YesWiki\Content\Service\ListManager;
+use YesWiki\Content\Service\PageManager;
 use YesWiki\Core\YesWikiMigration;
+use YesWiki\Lms\Service\LmsConfig;
 
+/** The LMS value list, its four forms and its three pages, each created only when missing. */
 class LmsInitialDatabaseAndPagesSetup extends YesWikiMigration
 {
     public function run(): void
     {
-        $pageManager = $this->getService(PageManager::class);
-        $tripleStore = $this->getService(TripleStore::class);
+        $setup = __DIR__ . '/../setup/';
+        $config = $this->getService(LmsConfig::class);
+        $listManager = $this->getService(ListManager::class);
         $formManager = $this->getService(FormManager::class);
+        $pageManager = $this->getService(PageManager::class);
 
-        $glob = glob('tools/lms/setup/lists/*.json');
-        foreach ($glob as $filename) {
-            $listname = str_replace(['tools/lms/setup/lists/', '.json'], '', $filename);
-            if (file_exists($filename) && !$pageManager->getOne($listname)) {
-                // save the page with the list value
-                $pageManager->save($listname, file_get_contents($filename));
-                // in case, there is already some triples for the list, delete them
-                $tripleStore->delete($listname, 'http://outils-reseaux.org/_vocabulary/type', null);
-                // create the triple to specify this page is a list
-                $tripleStore->create($listname, 'http://outils-reseaux.org/_vocabulary/type', 'liste', '', '');
+        foreach (glob($setup . 'lists/*.json') ?: [] as $file) {
+            $id = basename($file, '.json');
+            $list = json_decode((string)file_get_contents($file), true);
+            if (!is_array($list) || $listManager->isList($id) || $pageManager->getOne($id, null, true, true) !== null) {
+                continue;
             }
+            $listManager->create((string)$list['title'], $list['nodes'] ?? [], $id);
+            $this->say("List $id created");
         }
 
-        $glob = glob('tools/lms/setup/forms/*.json');
-        foreach ($glob as $filename) {
-            $formFilename = str_replace(['tools/lms/setup/forms/', '.json'], '', $filename);
-            $formId = $this->wiki->config['lms_config'][$formFilename.'_form_id'];
-            // test if the form exists, if not, install it
-            $form = $formManager->getOne($formId);
-            if (empty($form)) {
-                $rawContent = file_get_contents($filename);
-                $rawContent = str_replace(
-                    ['{{formSheetId}}', '{{formActivityId}}', '{{formModuleId}}', '{{formCourseId}}'],
-                    [
-                      $this->wiki->config['lms_config']['attendance_sheet_form_id'],
-                      $this->wiki->config['lms_config']['activity_form_id'],
-                      $this->wiki->config['lms_config']['module_form_id'],
-                      $this->wiki->config['lms_config']['course_form_id'],
-                    ],
-                    $rawContent
-                );
-                $form = json_decode($rawContent, true);
-                $formManager->create($form);
+        $ids = [
+            '{{formActivityId}}' => $config->activityFormId(),
+            '{{formModuleId}}' => $config->moduleFormId(),
+            '{{formCourseId}}' => $config->courseFormId(),
+            '{{formSheetId}}' => $config->attendanceSheetFormId(),
+        ];
+        foreach (['activity', 'module', 'course', 'attendance_sheet'] as $name) {
+            $form = json_decode(strtr((string)file_get_contents($setup . "forms/$name.json"), $ids), true);
+            if (!is_array($form) || $formManager->getOne((string)$form['id']) !== null) {
+                continue;
             }
+            $formManager->create($form);
+            $this->say("Form {$form['id']} ({$form['label']}) created");
+        }
+
+        foreach (glob($setup . 'pages/*.md') ?: [] as $file) {
+            $tag = basename($file, '.md');
+            if ($pageManager->getOne($tag, null, true, true) !== null) {
+                continue;
+            }
+            $pageManager->save($tag, ['content' => (string)file_get_contents($file)], '', true);
+            $this->say("Page $tag created");
         }
     }
 }

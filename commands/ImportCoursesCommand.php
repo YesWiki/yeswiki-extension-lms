@@ -1,374 +1,166 @@
 <?php
+
 namespace YesWiki\Lms\Commands;
 
+use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Helper\QuestionHelper;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\ChoiceQuestion;
-use YesWiki\Bazar\Service\EntryManager;
-use YesWiki\Core\Service\PageManager;
+use YesWiki\Content\Service\EntryManager;
 use YesWiki\Lms\Service\ImportManager;
-use YesWiki\Wiki;
+use YesWiki\Lms\Service\LmsConfig;
 
+/** `./yeswicli lms:import-courses <url>`: copy courses, their modules and activities from another YesWiki. */
 class ImportCoursesCommand extends Command
 {
-    protected $importManager;
-    protected $wiki;
-    protected $remote_url;
-    protected $remote_token;
-    protected $upload_path;
-    protected $force;
-    protected $keep_original;
-    protected $last_choice;
+    private ImportManager $importManager;
+    private string $remoteUrl = '';
+    private bool $force = false;
+    private bool $keepOriginal = false;
+    private string $lastChoice = '';
 
-    protected $courses;
-    protected $modules;
-    protected $activities;
+    /** @var array<string, array<string, mixed>> */
+    private array $modules = [];
+    /** @var array<string, array<string, mixed>> */
+    private array $activities = [];
 
-    public function __construct(Wiki &$wiki)
+    public function __construct(private readonly ContainerInterface $services)
     {
         parent::__construct();
-        $this->wiki = $wiki;
     }
 
-    protected function configure()
+    protected function configure(): void
     {
         $this
             ->setName('lms:import-courses')
-            // the short description shown while running "php bin/console list"
             ->setDescription('Import courses from another YesWiki url.')
-
-            // the full command description shown when running the command with
-            // the "--help" option
-            ->setHelp('This command allows you to import courses, and related modules and activities from another YesWiki with LMS extension.')
-            ->addArgument(
-                'url',
-                InputArgument::REQUIRED,
-                'URL to another wiki you wish to copy')
-            ->addArgument(
-                'token',
-                InputArgument::OPTIONAL,
-                'API token for that wiki, found in `wakka.config.php`. Not needed for public APIs',
-                'public')
-            ->addOption(
-                'force', 'f',
-                InputOption::VALUE_NONE,
-                'Will force updating of existing courses, modules and activities')
-            ->addOption(
-                'course', 'c',
-                InputOption::VALUE_IS_ARRAY | InputOption::VALUE_REQUIRED,
-                'Which courses to import')
-            ->addOption(
-                'peertube-url', null,
-                InputOption::VALUE_REQUIRED,
-                'From which peertube instance url to import from')
-        ;
-    }
-
-
-    private function fetch_api($api_args, $log_name, OutputInterface $output)
-    {
-        $output->writeln('<info>Fetching '.$log_name.'</>');
-
-        try {
-            $data = $this->importManager->fetchEntriesFromApi($this->remote_url, $this->remote_token, $api_args);
-        } catch (\Exception $e) {
-            $output->writeln('<error>Error: '.$e->getMessage().'</>');
-            return false;
-        }
-
-        return $data;
-    }
-
-    private function importToPeertube($url, $title, OutputInterface $output)
-    {
-        $output->writeln('<info>Importing video '.$title.' ('.$url.')</>');
-        $this->importManager->importToPeertube($url, $title);
-    }
-
-    private function cURLDownload($from, $to, $force, OutputInterface $output)
-    {
-        try {
-            $out = $this->importManager->cURLDownload($from, $to, $force);
-        } catch (\Exception $e) {
-            $output->writeln('<error>'.$e->getMessage().'</>');
-            return;
-        }
-        $output->writeln('<info>'.$out.'</>');
-    }
-
-    private function downloadAttachments(&$bazarPage, OutputInterface $output, $peertubeSource = '')
-    {
-        // Handle Pictures and file attachments
-        $force = $this->last_choice == 'r' || $this->last_choice == 'o';
-        // Downloading images
-        $attachments = $this->importManager->findDirectLinkAttachements($this->remote_url, $bazarPage, true);
-
-        if ($c = count($attachments)) {
-            $output->writeln(
-                '<info>Downloading '.$c.' attachments'.(($c>1)?'s':'').' for '.$bazarPage['id_fiche'].'</>'
-            );
-            foreach ($attachments as $attachment) {
-                $output->writeln('<info>Downloading '.$attachment.'</>');
-                $this->importManager->downloadDirectLinkAttachment($this->remote_url, $attachment, $force);
-            }
-        }
-
-        // Downloading other attachments
-        $attachments = $this->importManager->findHiddenAttachments($this->remote_url, $bazarPage, true);
-
-        if ($c = count($attachments)) {
-            $output->writeln(
-                '<info>Downloading '.$c.' attachment'.(($c>1)?'s':'').' for '.$bazarPage['id_fiche'].'</>'
-            );
-
-            foreach ($attachments as $attachment) {
-                $output->writeln('<info>Downloading '.$attachment.'</>');
-                $this->importManager->downloadHiddenAttachment($this->remote_url, $bazarPage['id_fiche'], $bazarPage['date_maj_fiche'], $attachment, $force);
-            }
-        }
-
-        // Handle Videos if a peertube location is configured
-        // if (!empty($this->peertube_token)) {
-        if (!empty($this->wiki->config['peertube_url'])
-            && !empty($this->wiki->config['peertube_user'])
-            && !empty($this->wiki->config['peertube_password'])
-            && !empty($this->wiki->config['peertube_channel'])
-        ) {
-            try {
-                $videos = $this->importManager->findVideos(
-                    !empty($bazarPage['bf_contenu']) ?
-                    $bazarPage['bf_contenu'] : $bazarPage['bf_description'] ?? '',
-                    $peertubeSource
-                );
-            } catch (\Exception $e) {
-                $output->writeln('<error>'.$e->getMessage().'</>');
-                die(1);
-            }
-
-            foreach ($videos as $video) {
-                $this->importToPeertube($video['url'], $video['title'], $output);
-            }
-        }
-    }
-
-    private function askWhenDuplicate($localEntry, $remoteEntry, InputInterface $input, OutputInterface $output)
-    {
-        if ($this->keep_original) {
-            return false;
-        }
-
-        $questionHelper = $this->getHelper('question');
-        $question = new ChoiceQuestion(
-            'Would you like to',
-            [
-                'l' => 'Keep local entry '.$this->wiki->href('', $localEntry['id_fiche']). ' last edited at ' . $localEntry['date_maj_fiche'],
-                'r' => 'Overwrite with remote entry '.$this->remote_url . '?' . $remoteEntry['id_fiche'] . ' last edited at ' . $remoteEntry['date_maj_fiche'],
-                'k' => 'Always keep original',
-                'o' => 'Always overwrite'
-            ],
-            'l'
-        );
-        $this->last_choice = $questionHelper->ask($input, $output, $question);
-        switch ($this->last_choice) {
-            case 'o':
-                $this->force = true;
-                // no break
-            case 'r':
-                return true;
-                break;
-            case 'k':
-                $this->keep_original = true;
-                // no break
-            case 'l':
-                return false;
-                break;
-        }
-    }
-
-    protected function importActivity($activityId, $activityData, InputInterface $input, OutputInterface $output)
-    {
-        $entryManager = $this->wiki->services->get(EntryManager::class);
-        if (is_null($localActivity = $entryManager->getOne($activityId))) {
-            $output->writeln('<info>Importing activity "' . $activityId . '"</>');
-            $createActivity = true;
-        } elseif ($this->force || $this->askWhenDuplicate($localActivity, $activityData, $input, $output)) {
-            $output->writeln('<comment>Activity "' . $activityId . '" already exists, updating it</>');
-            $createActivity = false;
-        } else {
-            $output->writeln('<comment>Activity "' . $activityId . '" already exists, not importing</>');
-            return;
-        }
-
-        // Import activity here
-        $this->downloadAttachments($activityData, $output, $input->getOption('peertube-url'));
-
-        $activityData['antispam'] = 1;
-        if ($createActivity) {
-            $entryManager->create(1201, $activityData);
-        } else {
-            $this->wiki->SavePage(
-                $activityId,
-                json_encode($activityData),
-                '',
-                true
-            );
-        }
-    }
-
-    protected function importModule($moduleId, $moduleData, InputInterface $input, OutputInterface $output)
-    {
-        $entryManager = $this->wiki->services->get(EntryManager::class);
-        if (is_null($localModule = $entryManager->getOne($moduleId))) {
-            $output->writeln('<info>Importing module "' . $moduleId . '"</>');
-            $createModule = true;
-        } elseif ($this->force || $this->askWhenDuplicate($localModule, $moduleData, $input, $output)) {
-            $output->writeln('<comment>Module "' . $moduleId . '" already exists, updating it</>');
-            $createModule = false;
-        } else {
-            $output->writeln('<comment>Module "' . $moduleId . '" already exists, not importing</>');
-            return;
-        }
-
-        $this->downloadAttachments($moduleData, $output, $input->getOption('peertube-url'));
-
-        $module_activities = explode(',', $moduleData['checkboxfiche1201bf_activites']);
-
-
-        foreach ($module_activities as $module_activity) {
-            $activity = $this->activities[$module_activity];
-
-            $this->importActivity($module_activity, $activity, $input, $output);
-        }
-
-        // Import module here
-
-        $moduleData['antispam'] = 1;
-        $moduleData['checkboxfiche1201bf_activites_raw'] = $moduleData['checkboxfiche1201bf_activites'];
-        if ($createModule) {
-            $entryManager->create(1202, $moduleData);
-        } else {
-            $this->wiki->SavePage(
-                $moduleId,
-                json_encode($moduleData),
-                '',
-                true
-            );
-        }
-    }
-
-    protected function importCourse($courseId, $courseData, InputInterface $input, OutputInterface $output)
-    {
-        $entryManager = $this->wiki->services->get(EntryManager::class);
-        if (is_null($localCourse = $entryManager->getOne($courseId))) {
-            $output->writeln('<info>Importing course "' . $courseId . '"</>');
-            $createCourse = true;
-        } elseif ($this->force || $this->askWhenDuplicate($localCourse, $courseData, $input, $output)) {
-            $output->writeln('<comment>Course "' . $courseId . '" already exists, updating it</>');
-            $createCourse = false;
-        } else {
-            $output->writeln('<comment>Course "' . $courseId . '" already exists, not importing</>');
-            return;
-        }
-
-        $this->downloadAttachments($courseData, $output, $input->getOption('peertube-url'));
-
-        $course_modules = explode(',', $courseData['checkboxfiche1202bf_modules']);
-
-        foreach ($course_modules as $course_module) {
-            $module = $this->modules[$course_module];
-
-            $this->importModule($course_module, $module, $input, $output);
-        }
-
-        // Import course here
-
-        $courseData['antispam'] = 1;
-        $courseData['checkboxfiche1202bf_modules_raw'] = $courseData['checkboxfiche1202bf_modules'];
-        if ($createCourse) {
-            $entryManager->create(1203, $courseData);
-        } else {
-            $this->wiki->SavePage(
-                $courseId,
-                json_encode($courseData),
-                '',
-                true
-            );
-        }
+            ->setHelp('Imports courses, with their modules and activities, from another YesWiki running the LMS extension.')
+            ->addArgument('url', InputArgument::REQUIRED, 'URL of the wiki to copy from')
+            ->addArgument('token', InputArgument::OPTIONAL, 'API token of that wiki, not needed for public APIs', 'public')
+            ->addOption('force', 'f', InputOption::VALUE_NONE, 'Update courses, modules and activities that already exist')
+            ->addOption('course', 'c', InputOption::VALUE_IS_ARRAY | InputOption::VALUE_REQUIRED, 'Which courses to import')
+            ->addOption('peertube-url', null, InputOption::VALUE_REQUIRED, 'The PeerTube instance videos without one come from');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $this->importManager = $this->wiki->services->get(ImportManager::class);
-
-        $this->remote_url = $input->getArgument('url');
-        $this->remote_token = $input->getArgument('token');
-        $this->force = $input->getOption('force');
-        $askedCourses = $input->getOption('course');
-
-        if (!filter_var($this->remote_url, FILTER_VALIDATE_URL)) {
+        $this->importManager = $this->services->get(ImportManager::class);
+        $config = $this->services->get(LmsConfig::class);
+        $this->remoteUrl = rtrim((string)$input->getArgument('url'), '/') . '/';
+        $this->force = (bool)$input->getOption('force');
+        if (!filter_var($this->remoteUrl, FILTER_VALIDATE_URL)) {
             $output->writeln('<error>Error : first parameter URL must be a valid url</>');
+
+            return Command::FAILURE;
+        }
+        $token = (string)$input->getArgument('token');
+
+        try {
+            $output->writeln('<info>Fetching courses</>');
+            $courses = $this->importManager->fetchEntries($this->remoteUrl, $token, $config->courseFormId());
+            $output->writeln('<info>Fetching modules</>');
+            $this->modules = $this->importManager->fetchEntries($this->remoteUrl, $token, $config->moduleFormId());
+            $output->writeln('<info>Fetching activities</>');
+            $this->activities = $this->importManager->fetchEntries($this->remoteUrl, $token, $config->activityFormId());
+        } catch (\Exception $e) {
+            $output->writeln('<error>Error: ' . $e->getMessage() . '</>');
+
             return Command::FAILURE;
         }
 
-        if ($this->remote_url[-1] !== '/') {
-            $this->remote_url .= '/';
-        }
-        
-        // Fetching all information needed
-        if (false === $this->courses = $this->fetch_api('forms/1203/entries/html', 'courses', $output)) {
-            return Command::FAILURE;
-        }
-        if (false === $this->modules = $this->fetch_api('forms/1202/entries/html', 'modules', $output)) {
-            return Command::FAILURE;
-        }
-        if (false === $this->activities = $this->fetch_api('forms/1201/entries/html', 'activities', $output)) {
-            return Command::FAILURE;
-        }
-
-        if (count($askedCourses) == 0) {
-            // Letting the user choose which courses he wants
+        $asked = (array)$input->getOption('course');
+        if ($asked === []) {
             $choices = ['all' => 'All the courses (default)'];
-            foreach ($this->courses as $course_tag => $course) {
-                $choices[$course_tag] = $course['bf_titre'];
+            foreach ($courses as $tag => $course) {
+                $choices[$tag] = (string)($course['bf_titre'] ?? $course['title'] ?? $tag);
             }
-
-            $helper = $this->getHelper('question');
-            $question = new ChoiceQuestion(
-                'Please select the courses that you would like to import',
-                $choices,
-                'all'
-            );
+            $question = new ChoiceQuestion('Please select the courses that you would like to import', $choices, 'all');
             $question->setMultiselect(true);
-
-            $selectedCourses = array_values($helper->ask($input, $output, $question));
-        } else {
-            $choices = ['all'];
-            foreach ($this->courses as $course_tag => $_) {
-                $choices[] = $course_tag;
-            }
-            $selectedCourses = array_intersect($askedCourses, $choices);
+            $asked = (array)$this->questionHelper()->ask($input, $output, $question);
         }
+        $selected = in_array('all', $asked, true) ? array_keys($courses) : array_values(array_intersect(array_unique($asked), array_keys($courses)));
+        $output->writeln('<info>You have just selected: ' . implode(', ', $selected) . '</>');
 
-        if (in_array('all', $selectedCourses)) {
-            $selectedCourses = array_keys($this->courses);
-        } else {
-            $selectedCourses = array_unique($selectedCourses);
-        }
-
-        $output->writeln('<info>You have just selected: ' . implode(', ', $selectedCourses) . '</>');
-
-
-        $entryManager = $this->wiki->services->get(EntryManager::class);
-
-        foreach ($selectedCourses as $selectedCourse) {
-            $course = $this->courses[$selectedCourse];
-
-            $this->importCourse($selectedCourse, $course, $input, $output);
+        foreach ($selected as $tag) {
+            $this->import('course', (string)$tag, $courses[$tag], $input, $output);
         }
 
         return Command::SUCCESS;
+    }
+
+    /** @param array<string, mixed> $data */
+    private function import(string $kind, string $tag, array $data, InputInterface $input, OutputInterface $output): void
+    {
+        $local = $this->services->get(EntryManager::class)->getOne($tag);
+        if ($local !== null && !$this->force && !$this->replaceWhenDuplicate($local, $data, $input, $output)) {
+            $output->writeln('<comment>' . ucfirst($kind) . " \"$tag\" already exists, not importing</>");
+
+            return;
+        }
+        $output->writeln($local === null ? "<info>Importing $kind \"$tag\"</>" : '<comment>' . ucfirst($kind) . " \"$tag\" already exists, updating it</>");
+
+        try {
+            foreach ($this->importManager->downloadAttachments($this->remoteUrl, $data, $this->force || in_array($this->lastChoice, ['r', 'o'], true)) as $line) {
+                $output->writeln('<info>' . $line . '</>');
+            }
+            foreach ($this->importManager->importVideos($data, (string)$input->getOption('peertube-url')) as $title) {
+                $output->writeln("<info>Importing video $title</>");
+            }
+        } catch (\Exception $e) {
+            $output->writeln('<error>' . $e->getMessage() . '</>');
+        }
+
+        if ($kind === 'course') {
+            foreach ($this->importManager->linkedTags($data, 'modules') as $moduleTag) {
+                if (isset($this->modules[$moduleTag])) {
+                    $this->import('module', $moduleTag, $this->modules[$moduleTag], $input, $output);
+                }
+            }
+        } elseif ($kind === 'module') {
+            foreach ($this->importManager->linkedTags($data, 'activities') as $activityTag) {
+                if (isset($this->activities[$activityTag])) {
+                    $this->import('activity', $activityTag, $this->activities[$activityTag], $input, $output);
+                }
+            }
+        }
+
+        $this->importManager->saveEntry($tag, $data, $kind, $local !== null);
+    }
+
+    /**
+     * @param array<string, mixed> $local
+     * @param array<string, mixed> $remote
+     */
+    private function replaceWhenDuplicate(array $local, array $remote, InputInterface $input, OutputInterface $output): bool
+    {
+        if ($this->keepOriginal) {
+            return false;
+        }
+        $question = new ChoiceQuestion('Would you like to', [
+            'l' => 'Keep local entry ' . $local['tag'] . ' last edited at ' . ($local['updated_at'] ?? ''),
+            'r' => 'Overwrite with remote entry ' . $this->remoteUrl . '?' . ($remote['tag'] ?? $remote['id_fiche'] ?? '') . ' last edited at ' . ($remote['updated_at'] ?? $remote['date_maj_fiche'] ?? ''),
+            'k' => 'Always keep original',
+            'o' => 'Always overwrite',
+        ], 'l');
+        $this->lastChoice = (string)$this->questionHelper()->ask($input, $output, $question);
+        if ($this->lastChoice === 'o') {
+            $this->force = true;
+        }
+        if ($this->lastChoice === 'k') {
+            $this->keepOriginal = true;
+        }
+
+        return in_array($this->lastChoice, ['r', 'o'], true);
+    }
+
+    private function questionHelper(): QuestionHelper
+    {
+        $helper = $this->getHelper('question');
+
+        return $helper instanceof QuestionHelper ? $helper : new QuestionHelper();
     }
 }

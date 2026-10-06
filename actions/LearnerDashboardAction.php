@@ -1,126 +1,123 @@
 <?php
 
-use YesWiki\Core\Service\UserManager;
+namespace YesWiki\Lms\Action;
+
 use YesWiki\Core\YesWikiAction;
+use YesWiki\Identity\Service\UserManager;
+use YesWiki\Kernel\Component\Category;
+use YesWiki\Kernel\Component\Component;
+use YesWiki\Kernel\Component\ProvidesComponents;
+use YesWiki\Kernel\Component\Setting;
+use YesWiki\Kernel\Performable\RegisteredAction;
+use YesWiki\Kernel\Service\Redirector;
+use YesWiki\Kernel\Service\UrlFormatter;
+use YesWiki\Lms\Entity\Learner;
 use YesWiki\Lms\Service\CourseManager;
 use YesWiki\Lms\Service\LearnerDashboardManager;
 use YesWiki\Lms\Service\LearnerManager;
+use YesWiki\Lms\Service\LmsConfig;
 
-class LearnerDashboardAction extends YesWikiAction
+/** `{{learnerdashboard}}`: a learner's progress in every course; admins first pick whose. */
+class LearnerDashboardAction extends YesWikiAction implements RegisteredAction, ProvidesComponents
 {
-    protected $courseManager;
-    protected $userManager;
-    protected $learnerManager;
-    protected $learnerDashboardManager;
-    protected $learner;
-
-    public function run()
+    public static function performableName(): string
     {
-        $this->courseManager = $this->getService(CourseManager::class);
-        $this->learnerManager = $this->getService(LearnerManager::class);
-        $this->learnerDashboardManager = $this->getService(LearnerDashboardManager::class);
-        $this->userManager = $this->getService(UserManager::class);
-
-        // user connected ?
-        if (!$this->userManager->getLoggedUser()) {
-            // not connected
-            return $this->twig->render("@templates/alert-message.twig", [
-                'type' => 'danger',
-                'message' => _t('LOGGED_USERS_ONLY_ACTION') . ' (learnerdashboard)'
-            ]);
-        }
-        // get user name option only for admins
-        if ($this->wiki->UserIsAdmin()) {
-            // get the learner parameter from both GET and POST
-            $learnerNameOption = !empty($_REQUEST['learner']) ? $_REQUEST['learner'] : null;
-        }
-        // get learner
-        $this->learner = $this->learnerManager->getLearner($learnerNameOption ?? null);
-        if (!$this->learner) {
-            // not connected
-            return $this->render("@templates/alert-message.twig", [
-                'type' => 'danger',
-                'message' => _t('LOGGED_USERS_ONLY_ACTION') . ' (learnerdashboard)'
-            ]);
-        }
-
-        // switch to extra activity if needed
-        if ($this->wiki->config['lms_config']['extra_activity_enabled'] &&
-            $message = $this->callAction(
-                'extraactivity',
-                $this->arguments + ['learners' => [$this->learner]]
-            )) {
-            return $message;
-        };
-
-        if ($this->wiki->UserIsAdmin()
-            && (empty($this->wiki->GetParameter('selectuser')) || $this->wiki->GetParameter('selectuser') == 'true')
-            && empty($learnerNameOption)
-        ) {
-            return $this->renderSelectUser();
-        } else {
-            return $this->renderDashboard();
-        }
+        return 'learnerdashboard';
     }
 
-    private function renderDashboard()
+    public function components(): array
     {
-        $courseTag = !empty($_GET['course']) ? $_GET['course'] : null;
-        if ($courseTag) {
-            // restrict to only one course
-            $course = $this->courseManager->getCourse($courseTag);
-            $courses = ($course) ? [$course] : null;
-        }
-        if (!isset($courses)) {
-            // get all courses
-            $courses = $this->courseManager->getAllCourses();
+        return [
+            Component::for('learnerdashboard')
+                ->category(Category::Other)
+                ->label(_t('LMS_LEARNERDASHBOARD_LABEL'))
+                ->description(_t('LMS_LEARNERDASHBOARD_DESCRIPTION'))
+                ->icon('award')
+                ->settings(
+                    Setting::checkbox('selectuser')->label(_t('LMS_LEARNERDASHBOARD_SELECTUSER'))->hint(_t('LMS_LEARNERDASHBOARD_SELECTUSER_HINT'))->default(true),
+                ),
+        ];
+    }
+
+    public function formatArguments($arg): array
+    {
+        return [
+            'selectuser' => $this->formatBoolean($arg['selectuser'] ?? true, true),
+        ];
+    }
+
+    public function run(): string
+    {
+        $learnerManager = $this->getService(LearnerManager::class);
+        $current = $learnerManager->getLearner();
+        if ($current === null) {
+            return $this->alert('danger', _t('LMS_LOGGED_USERS_ONLY_ACTION') . ' (learnerdashboard)');
         }
 
-        if (empty($_GET['learner'])) {
-            $params_temp = [];
-            $params_temp['learner'] = $this->learner->getUsername();
-            if ($courseTag) {
-                $params_temp['course'] = $courseTag;
+        $request = $this->getRequest();
+        $asked = trim((string)($request->query->get('learner') ?? $request->request->get('learner') ?? ''));
+        $learner = $current->isAdmin() && $asked !== '' ? $learnerManager->getLearner($asked) : $current;
+        if ($learner === null) {
+            return $this->alert('danger', _t('LMS_LOGGED_USERS_ONLY_ACTION') . ' (learnerdashboard)');
+        }
+
+        if ($this->getService(LmsConfig::class)->extraActivityEnabled()) {
+            $extra = $this->callAction('extraactivity', ['calledBy' => 'learnerdashboard']);
+            if ($extra !== '') {
+                return $extra;
             }
-            $this->wiki->Redirect($this->wiki->Href('', '', $params_temp, false));
         }
 
-        $coursesStat = $this->learnerDashboardManager->processCoursesStat($courses, $this->learner);
+        if ($current->isAdmin() && $this->arguments['selectuser'] && $asked === '') {
+            return $this->renderSelectUser();
+        }
 
-        $this->wiki->AddJavascriptFile('tools/lms/presentation/javascript/collapsible-panel.js');
+        return $this->renderDashboard($learner, $asked !== '');
+    }
+
+    private function renderDashboard(Learner $learner, bool $learnerInUrl): string
+    {
+        $courseManager = $this->getService(CourseManager::class);
+        $courseTag = trim((string)$this->getRequest()->query->get('course', ''));
+        $course = $courseTag !== '' ? $courseManager->getCourse($courseTag) : null;
+        $courses = $course !== null ? [$course] : $courseManager->getAllCourses();
+
+        if (!$learnerInUrl) {
+            $this->getService(Redirector::class)->redirect($this->getService(UrlFormatter::class)->href(
+                '',
+                '',
+                ['learner' => $learner->getUsername()] + ($course !== null ? ['course' => $course->getTag()] : []),
+                false
+            ));
+        }
+
+        $config = $this->getService(LmsConfig::class);
+
         return $this->render('@lms/learner-dashboard.twig', [
-            'learner' => $this->learner,
+            'learner' => $learner,
             'courses' => $courses,
-            'coursesStat' => $coursesStat,
-            'display_activity_elapsed_time' => $this->wiki->config['lms_config']['display_activity_elapsed_time'],
-            'use_only_custom_elapsed_time' => $this->wiki->config['lms_config']['use_only_custom_elapsed_time'],
-            'user_is_admin' => $this->wiki->UserIsAdmin(),
-            'extraActivityEnabled' => $this->wiki->config['lms_config']['extra_activity_enabled'],
-            'debug' => isset($_GET['debug']),
+            'coursesStat' => $this->getService(LearnerDashboardManager::class)->processCoursesStat($courses, $learner),
+            'display_activity_elapsed_time' => $config->displayActivityElapsedTime(),
+            'use_only_custom_elapsed_time' => $config->useOnlyCustomElapsedTime(),
+            'user_is_admin' => $this->getService(LearnerManager::class)->getLearner()?->isAdmin() ?? false,
+            'extraActivityEnabled' => $config->extraActivityEnabled(),
         ]);
     }
 
-    private function renderSelectUser()
+    private function renderSelectUser(): string
     {
-        // check if user is in @admins
-        if (!$this->wiki->UserIsAdmin()) {
-            // not admin
-            return $this->render("@templates/alert-message.twig", [
-                'type' => 'danger',
-                'message' => _t('BAZ_NEED_ADMIN_RIGHTS')
-            ]);
+        $learnerManager = $this->getService(LearnerManager::class);
+        $users = [];
+        foreach ($this->getService(UserManager::class)->getAll() as $user) {
+            $learner = $learnerManager->getLearner($user->getName());
+            $users[] = ['tag' => $user->getName(), 'fullname' => $learner?->getFullName() ?? $user->getName()];
         }
 
-        // list user
-        $users = $this->userManager->getAll();
-        $usersList = array_map(function ($user) {
-            $learner = $this->learnerManager->getLearner($user['name']);
-            return ['tag' => $learner->getUsername(), 'fullname' => $learner->getFullname()];
-        }, $users);
+        return $this->render('@lms/learner-dashboard-select-user.twig', ['usersList' => $users]);
+    }
 
-        // propose form with select
-        return $this->render('@lms/learner-dashboard-select-user.twig', [
-            'usersList' => $usersList
-        ]);
+    private function alert(string $type, string $message): string
+    {
+        return $this->render('@core/alert-message.twig', ['type' => $type, 'message' => htmlspecialchars($message)]);
     }
 }

@@ -1,79 +1,46 @@
-{{ include_javascript('tools/bazar/libs/bazar.js') }}
-
-<h3>{{ _t('LMS_EXTRA_ACTIVITY_ADD') }}</h3>
-<form action="{{ url({tag:'',params:{debug: debug ? 'yes':null}}) }}"
-    method="POST" name="formulaire" id="formulaire" enctype="multipart/form-data" class="form-horizontal">
-    {{ include('@bazar/inputs/text.twig',{'field': {
-        'name':'title',
-        'maxChars':'256',
-        'required':true,
-        'type':'text',
-        'label':  _t('LMS_EXTRA_ACTIVITY_TITLE')
-        },
-        'value':extraActivityLog.title}) }}
-    {{ include('@bazar/inputs/text.twig', {'field': {
-        'name':'relatedLink',
-        'maxChars':'256',
-        'required':false,        
-        'type':'url',
-        'label':  _t('LMS_EXTRA_ACTIVITY_RELATED_LINK')
-        },
-        'value':extraActivityLog.relatedLink}) }}
-    {{ include_javascript('tools/bazar/libs/vendor/bootstrap-datepicker.js')}}
-    {{ include('@bazar/inputs/date.twig', {'field': {
-            'name':'bf_date_debut_evenement',
-            'required':true,
-            'label':  _t('LMS_EXTRA_ACTIVITY_BEGIN_DATE')
-            },        
-        'day': (extraActivityLog ? extraActivityLog.date:date())|date("Y-m-d"),
-        'hour': extraActivityLog ? extraActivityLog.date|date("H"):12,
-        'minute': extraActivityLog ? extraActivityLog.date|date("i"):0,
-        'hasTime':true
-        }) }}
-    {{ include('@bazar/inputs/date.twig', {'field': {
-            'name':'bf_date_fin_evenement',
-            'required':true,
-            'label':  _t('LMS_EXTRA_ACTIVITY_END_DATE')
-            },        
-        'day': (extraActivityLog ? extraActivityLog.endDate:date())|date("Y-m-d"),
-        'hour': extraActivityLog ? extraActivityLog.endDate|date("H"):14,
-        'minute': extraActivityLog ? extraActivityLog.endDate|date("i"):0,
-        'hasTime':true
-        }) }}
-    {{ include('@bazar/fields/text.twig',{'field': {
-        'name':'course',
-        'type':'text',
-        'label':  _t('LMS_EXTRA_ACTIVITY_ASSOCIATED_COURSE')
-        },
-        'value': course.title}) }}
-    <input type="hidden" id="course" name="course" value="{{ course.tag }}">
-    {{ include('@bazar/inputs/select.twig', {'field': {
-            'name':'module',
-            'propertyName':'module',
-            'required':false,
-            'label':  _t('LMS_EXTRA_ACTIVITY_ASSOCIATED_MODULE')
-            },        
-        'value': module,
-        'options': modules
-        }) }}
-    {{ include('@bazar/inputs/checkbox_drag_and_drop.twig', {'field': {
-            'name':'registeredLearnerNames',
-            'propertyName':'registeredLearnerNames',
-            'required':false,
-            'label':  _t('LMS_EXTRA_ACTIVITY_REGISTERED_LEARNERS')
-            },        
-        'value': module,
-        'options': learners,
-        'selectedOptionsId': extraActivityLog.registeredLearnerNames,
-        'formName': _t('LMS_EXTRA_ACTIVITY_LEARNERS'),
-        'name': _t('BAZ_DRAG_n_DROP_CHECKBOX_LIST') ~ _t('LMS_EXTRA_ACTIVITY_D') ~ _t('LMS_EXTRA_ACTIVITY_REGISTERED_LEARNERS')
-        }) }}
-    <input type="hidden" id="tag" name="tag" value="{{ extraActivityLog.tag }}">
-    <input type="hidden" id="extra_activity_mode" name="extra_activity_mode" value="save">
-    <div class="form-actions form-group">
-        <div class="col-sm-9 col-sm-offset-3">
-        <button type="submit" class="btn btn-primary">{{ _t('BAZ_VALIDER') }}</button>
-        </div>
+{{ include_css('extensions/lms/presentation/styles/lms.css') }}
+<form action="{{ url({tag: ''}) }}" method="post" class="lms-extra-activity-form">
+  <h3>{{ extraActivityLog ? _t('LMS_EXTRA_ACTIVITY_EDIT') : _t('LMS_EXTRA_ACTIVITY_ADD') }}</h3>
+  <div class="yw-form-group">
+    <label class="yw-form-label" for="lms-extra-title">{{ _t('LMS_EXTRA_ACTIVITY_TITLE') }}</label>
+    <input id="lms-extra-title" type="text" name="title" class="yw-input" maxlength="256" required value="{{ extraActivityLog ? extraActivityLog.title : '' }}">
+  </div>
+  <div class="yw-form-group">
+    <label class="yw-form-label" for="lms-extra-link">{{ _t('LMS_EXTRA_ACTIVITY_RELATED_LINK') }}</label>
+    <input id="lms-extra-link" type="text" name="relatedLink" class="yw-input" maxlength="256" value="{{ extraActivityLog ? extraActivityLog.relatedLink : '' }}">
+  </div>
+  <div class="yw-form-group">
+    <label class="yw-form-label" for="lms-extra-start">{{ _t('LMS_EXTRA_ACTIVITY_BEGIN_DATE') }}</label>
+    <input id="lms-extra-start" type="datetime-local" name="start" class="yw-input" required value="{{ (extraActivityLog ? extraActivityLog.date : 'now'|date('Y-m-d 12:00'))|date('Y-m-d\\TH:i') }}">
+  </div>
+  <div class="yw-form-group">
+    <label class="yw-form-label" for="lms-extra-end">{{ _t('LMS_EXTRA_ACTIVITY_END_DATE') }}</label>
+    <input id="lms-extra-end" type="datetime-local" name="end" class="yw-input" required value="{{ (extraActivityLog ? extraActivityLog.endDate : 'now'|date('Y-m-d 14:00'))|date('Y-m-d\\TH:i') }}">
+  </div>
+  <p><strong>{{ _t('LMS_EXTRA_ACTIVITY_ASSOCIATED_COURSE') }}</strong> : {{ course.title }}</p>
+  <input type="hidden" name="course" value="{{ course.tag }}">
+  <div class="yw-form-group">
+    <label class="yw-form-label" for="lms-extra-module">{{ _t('LMS_EXTRA_ACTIVITY_ASSOCIATED_MODULE') }}</label>
+    <select id="lms-extra-module" name="module" class="yw-input">
+      <option value=""></option>
+      {% for tag, title in modules %}
+        <option value="{{ tag }}"{% if module == tag %} selected{% endif %}>{{ title }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <fieldset class="yw-form-group">
+    <legend class="yw-form-label">{{ _t('LMS_EXTRA_ACTIVITY_REGISTERED_LEARNERS') }}</legend>
+    <div class="lms-learner-checkboxes">
+      {% for username, fullname in learners %}
+        <label class="yw-checkbox-inline">
+          <input type="checkbox" name="registeredLearnerNames[]" value="{{ username }}"{% if extraActivityLog and username in extraActivityLog.registeredLearnerNames %} checked{% endif %}>
+          {{ fullname }}
+        </label>
+      {% endfor %}
     </div>
+  </fieldset>
+  <input type="hidden" name="tag" value="{{ extraActivityLog ? extraActivityLog.tag : '' }}">
+  <input type="hidden" name="extra_activity_mode" value="save">
+  <button type="submit" class="yw-btn yw-btn--primary">{{ _t('BAZ_VALIDER') }}</button>
 </form>
-{{ include('@lms/extra-activity-backlink.twig',{course:course.tag}) }}
+{{ include('@lms/extra-activity-backlink.twig', {course: course.tag, module: module}) }}

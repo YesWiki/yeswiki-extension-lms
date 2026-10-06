@@ -1,0 +1,12 @@
+{% extends '@lms/_layout.twig' %}
+{% set contentClass = 'lms-activity-content' %}
+{% block content %}
+  {% if accessible %}
+    {% if showTitle %}<h1 class="lms-activity-title">{{ activity.displayedTitle }}</h1>{% endif %}
+    {{ content|raw }}
+    {{ reactions|raw }}
+    {{ navigation|raw }}
+  {% else %}
+    <div class="yw-alert yw-alert--danger">{{ _t('LMS_ACTIVITY_NOT_ACCESSIBLE') }}</div>
+  {% endif %}
+{% endblock %}

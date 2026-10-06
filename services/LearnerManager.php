@@ -4,258 +4,211 @@ namespace YesWiki\Lms\Service;
 
 use Carbon\Carbon;
 use Carbon\CarbonInterval;
-use YesWiki\Bazar\Service\EntryManager;
-use YesWiki\Core\Service\TripleStore;
-use YesWiki\Core\Service\UserManager;
-use YesWiki\Lms\Activity;
-use YesWiki\Lms\Course;
-use YesWiki\lms\Learner;
-use YesWiki\Lms\Module;
-use YesWiki\Lms\Progresses;
-use YesWiki\Wiki;
+use Psr\Container\ContainerInterface;
+use YesWiki\Content\Service\EntryManager;
+use YesWiki\Content\Service\FormManager;
+use YesWiki\Identity\Service\AclService;
+use YesWiki\Identity\Service\AuthenticationService;
+use YesWiki\Identity\Service\UserManager;
+use YesWiki\Kernel\Service\TripleStore;
+use YesWiki\Lms\Entity\Activity;
+use YesWiki\Lms\Entity\Course;
+use YesWiki\Lms\Entity\Learner;
+use YesWiki\Lms\Entity\Module;
+use YesWiki\Lms\Entity\Progresses;
 
+/** Learners and their progress, kept as one `progress` triple per opened module or activity. */
 class LearnerManager
 {
-    protected const LMS_TRIPLE_PROPERTY_NAME_PROGRESS =  'https://yeswiki.net/vocabulary/progress' ;
+    public const PROGRESS_PROPERTY = 'https://yeswiki.net/vocabulary/progress';
 
-    protected $config;
-    protected $wiki;
-    protected $userManager;
-    protected $entryManager;
-    protected $tripleStore;
-    protected $dateManager;
-
-    /**
-     * LearnerManager constructor
-     *
-     * @param Wiki $wiki the injected wiki instance
-     * @param UserManager $userManager the injected UserManager instance
-     * @param EntryManager $entryManager the injected EntryManager instance
-     * @param TripleStore $tripleStore the injected TripleStore instance
-     * @param DateManager $dateManager the injected DateManager instance
-     */
     public function __construct(
-        Wiki $wiki,
-        UserManager $userManager,
-        TripleStore $tripleStore,
-        EntryManager $entryManager,
-        DateManager $dateManager
+        private readonly ContainerInterface $container,
+        private readonly AuthenticationService $authenticationService,
+        private readonly AclService $aclService,
+        private readonly UserManager $userManager,
+        private readonly TripleStore $tripleStore,
+        private readonly EntryManager $entryManager,
+        private readonly FormManager $formManager,
+        private readonly DateManager $dateManager,
+        private readonly LmsConfig $config,
     ) {
-        $this->wiki = $wiki;
-        $this->config = $wiki->config;
-        $this->userManager = $userManager;
-        $this->entryManager = $entryManager;
-        $this->tripleStore = $tripleStore;
-        $this->dateManager = $dateManager;
     }
 
-    /**
-     * Load a Learner from 'username' or connected user. If username is null, gives the current logged user or null if
-     * not logged. If no user with the corresponding username, return the learner anyway.
-     *
-     * @param string $username the username for a specific learner
-     * @return Learner|null the Learner or null if not connected or not existing
-     */
+    /** The learner named $username, or the signed-in one when none is named (null when nobody is signed in). */
     public function getLearner(?string $username = null): ?Learner
     {
-        // load ConditionsChecker not in constructor to prevent loop
-        $conditionsChecker = $this->wiki->services->get(ConditionsChecker::class);
-        if (empty($username)) {
-            $user = $this->userManager->getLoggedUser();
-            return empty($user) ?
-                null
-                : new Learner($user['name'], $conditionsChecker, $this->entryManager, $this, $this->wiki);
+        if ($username === null || $username === '') {
+            $user = $this->authenticationService->getLoggedUser();
+            $username = is_array($user) ? (string)($user['name'] ?? '') : '';
+            if ($username === '') {
+                return null;
+            }
         }
-        return new Learner($username, $conditionsChecker, $this->entryManager, $this, $this->wiki);
+
+        return new Learner($username, $this);
     }
 
+    public function conditionsChecker(): ConditionsChecker
+    {
+        return $this->container->get(ConditionsChecker::class);
+    }
+
+    public function isAdmin(string $username): bool
+    {
+        return $this->aclService->isAdmin($username);
+    }
+
+    /** @return array<string, mixed>|null */
+    public function findUserEntry(string $username): ?array
+    {
+        $formId = $this->config->learnerFormId();
+        if ($formId === '' || $this->formManager->getOne($formId) === null) {
+            return null;
+        }
+        $entries = $this->entryManager->search(['formsIds' => [$formId], 'user' => $username]);
+        $entry = reset($entries);
+
+        return is_array($entry) ? $entry : null;
+    }
+
+    public function emailOf(Learner $learner): ?string
+    {
+        $user = $this->userManager->getOneByName($learner->getUsername());
+        if ($user !== null && $user->getEmail() !== '') {
+            return $user->getEmail();
+        }
+        $email = $learner->getUserEntry()[$this->config->learnerMailField()] ?? null;
+
+        return is_string($email) && $email !== '' ? $email : null;
+    }
+
+    /** Record that the signed-in learner opened $activity, and its module along with it. */
     public function saveActivityProgress(Course $course, Module $module, Activity $activity): bool
     {
-        if (!$course || !$module || !$module->hasActivity($activity->getTag())
-            || !$course->hasModule($module->getTag())) {
+        if (!$module->hasActivity($activity->getTag()) || !$course->hasModule($module->getTag())) {
             return false;
         }
         if (!$this->saveActivityOrModuleProgress($course, $module, $activity)) {
             return false;
         }
-        // save also for module if needed
+
         return $this->saveActivityOrModuleProgress($course, $module, null);
     }
 
     public function saveModuleProgress(Course $course, Module $module): bool
     {
-        if (!$course || !$course->hasModule($module->getTag())) {
+        if (!$course->hasModule($module->getTag())) {
             return false;
         }
+
         return $this->saveActivityOrModuleProgress($course, $module, null);
     }
 
-    private function saveActivityOrModuleProgress(Course $course, Module $module, ?Activity $activity): bool
+    /** @return array<string, mixed>|null */
+    public function getOneProgressForLearner(Learner $learner, Course $course, Module $module, ?Activity $activity): ?array
     {
-        // get the current learner
-        $learner = $this->getLearner();
-        // doesn't save the progresses for not logged users or admins
-        if ($learner && (!$learner->isAdmin() || $this->config['lms_config']['save_progress_for_admins'])) {
-            $progress = $this->getOneProgressForLearner($learner, $course, $module, $activity);
-            if (empty($progress)) {
-                // save the current progress
-                return $this->saveProgressForLearner($learner, $course, $module, $activity);
-            }
+        $triple = $this->findProgressTriple($learner, $course, $module, $activity);
+        if ($triple === null) {
+            return null;
         }
-        return false;
-    }
 
-    public function getOneProgressForLearner(
-        Learner $learner,
-        Course $course,
-        Module $module,
-        ?Activity $activity
-    ): ?array {
-        $like = '%"course":"' . $course->getTag() . '","module":"' . $module->getTag() .
-            ($activity ?
-                '","activity":"' . $activity->getTag() . '"%'
-                : '","log_time"%'); // if no activity, we are looking for the time attribute just after the module one
-        $results = $this->tripleStore->getMatching(
-            $learner->getUsername(),
-            self::LMS_TRIPLE_PROPERTY_NAME_PROGRESS,
-            $like,
-            '=',
-            '=',
-            'LIKE'
-        );
-        if ($results) {
-            // decode the json which have the progress information
-            $progress = json_decode($results[0]['value'], true);
-            // keep the learner username in the progress
-            $progress['username'] = $results[0]['resource'];
-            return $progress;
-        }
-        return null;
+        return $this->decodeProgress($triple) + ['username' => $learner->getUsername()];
     }
 
     public function getProgressesForAllLearners(Course $course): Progresses
     {
-        $like = '%"course":"' . $course->getTag() . '"%';
-        $results = $this->tripleStore->getMatching(
-            null,
-            self::LMS_TRIPLE_PROPERTY_NAME_PROGRESS,
-            $like,
-            'LIKE',
-            '=',
-            'LIKE'
-        );
-        if ($results) {
-            return new Progresses(
-                array_map(function ($res) {
-                    // decode the json which have the progress information
-                    $progress = json_decode($res['value'], true);
-                    // keep the learner username in the progress
-                    $progress = ['username' => $res['resource']] + $progress;
-                    return $progress;
-                }, $results)
-            );
+        $triples = $this->tripleStore->getMatching(null, self::PROGRESS_PROPERTY, '%"course":' . json_encode($course->getTag()) . '%', 'LIKE', '=', 'LIKE');
+        $progresses = [];
+        foreach ($triples as $triple) {
+            $progress = $this->decodeProgress($triple);
+            if (($progress['course'] ?? null) === $course->getTag()) {
+                $progresses[] = ['username' => (string)$triple['resource']] + $progress;
+            }
         }
-        return new Progresses([]);
+
+        return new Progresses($progresses);
     }
 
     public function getAllProgressesForLearner(Learner $learner): Progresses
     {
-        $learnerName = $learner->getUsername() ;
-        $results = $this->tripleStore->getAll(
-            $learnerName,
-            self::LMS_TRIPLE_PROPERTY_NAME_PROGRESS,
-            '',
-            ''
-        );
-        if ($results) {
-            return new Progresses(
-                array_map(function ($result) use ($learnerName) {
-                    // decode the json which have the progress information
-                    $progress = json_decode($result['value'], true);
-                    // keep the learner username in the progress
-                    $progress['username'] = $learnerName;
-                    return $progress;
-                }, $results)
-            );
+        return new Progresses(array_map(
+            fn (array $triple) => ['username' => $learner->getUsername()] + $this->decodeProgress($triple),
+            $this->tripleStore->getAll($learner->getUsername(), self::PROGRESS_PROPERTY, '', '')
+        ));
+    }
+
+    /** Set the time a learner says they spent on a module or an activity; null removes it. */
+    public function saveElapsedTimeForLearner(Learner $learner, Course $course, Module $module, ?Activity $activity, ?CarbonInterval $time): bool
+    {
+        $triple = $this->findProgressTriple($learner, $course, $module, $activity);
+        if ($triple === null) {
+            return false;
         }
-        return new Progresses([]);
-    }
-
-    private function saveProgressForLearner(
-        Learner $learner,
-        Course $course,
-        Module $module,
-        ?Activity $activity
-    ): bool {
-        $progress = [
-                'course' => $course->getTag(),
-                'module' => $module->getTag()
-            ]
-            + ($activity ?
-                ['activity' => $activity->getTag()]
-                : [])
-            + ['log_time' => $this->dateManager->formatDatetime(Carbon::now())];
-        $resultState = $this->tripleStore->create(
-            $learner->getUsername(),
-            self::LMS_TRIPLE_PROPERTY_NAME_PROGRESS,
-            json_encode($progress),
-            '',
-            ''
-        ) == 0;
-        return $resultState;
-    }
-
-    public function saveElapsedTimeForLearner(
-        Learner $learner,
-        Course $course,
-        Module $module,
-        ?Activity $activity,
-        ?CarbonInterval $time
-    ): bool {
-        $like = '%"course":"' . $course->getTag() . '","module":"' . $module->getTag() . '"' .
-            (($activity) ? ',"activity":"' . $activity->getTag() . '"' : ',"log_time"')
-            . '%'; // if no activity, we are looking for the time attribute just after the module one
-        $results = $this->tripleStore->getMatching(
-            $learner->getUsername(),
-            self::LMS_TRIPLE_PROPERTY_NAME_PROGRESS,
-            $like,
-            '=',
-            '=',
-            'LIKE'
-        );
-        if ($result = array_shift($results)) {
-            $oldValueJson = $result['value'];
-            $oldValue = json_decode($oldValueJson, true);
-            if ($time == null) {
-                // if time is null, remove the elapsed_time key
-                $newValue = array_diff_key($oldValue, ['elapsed_time' => null]);
-            } else {
-                // otherwise, update it
-                $newValue = array_merge(
-                    $oldValue,
-                    ['elapsed_time' => $this->dateManager->formatTimeWithColons($time)]
-                );
-            }
-            $update = $this->tripleStore->update(
-                $learner->getUsername(),
-                self::LMS_TRIPLE_PROPERTY_NAME_PROGRESS,
-                $oldValueJson,
-                json_encode($newValue),
-                '',
-                ''
-            );
-            // 0 when update is correctly done or 3 when the newValue is the same than oldValue (no update)
-            return $update == 0 || $update == 3;
+        $oldValue = (string)$triple['value'];
+        $progress = $this->decodeProgress($triple);
+        if ($time === null) {
+            unset($progress['elapsed_time']);
+        } else {
+            $progress['elapsed_time'] = $this->dateManager->formatTimeWithColons($time);
         }
-        return false;
+        $result = $this->tripleStore->update($learner->getUsername(), self::PROGRESS_PROPERTY, $oldValue, (string)json_encode($progress), '', '');
+
+        return $result === 0 || $result === 3;
     }
 
-    public function resetElapsedTimeForLearner(
-        Learner $learner,
-        Course $course,
-        Module $module,
-        ?Activity $activity
-    ): bool {
+    public function resetElapsedTimeForLearner(Learner $learner, Course $course, Module $module, ?Activity $activity): bool
+    {
         return $this->saveElapsedTimeForLearner($learner, $course, $module, $activity, null);
+    }
+
+    /** Remove every progress of a learner: for tests and account cleanups. */
+    public function deleteAllProgressesForLearner(string $username): bool
+    {
+        return $this->tripleStore->delete($username, self::PROGRESS_PROPERTY, null, '', '');
+    }
+
+    private function saveActivityOrModuleProgress(Course $course, Module $module, ?Activity $activity): bool
+    {
+        $learner = $this->getLearner();
+        if ($learner === null || ($learner->isAdmin() && !$this->config->saveProgressForAdmins())) {
+            return false;
+        }
+        if ($this->findProgressTriple($learner, $course, $module, $activity) !== null) {
+            return true;
+        }
+        $progress = ['course' => $course->getTag(), 'module' => $module->getTag()]
+            + ($activity ? ['activity' => $activity->getTag()] : [])
+            + ['log_time' => $this->dateManager->formatDatetime(Carbon::now())];
+
+        return $this->tripleStore->create($learner->getUsername(), self::PROGRESS_PROPERTY, (string)json_encode($progress), '', '') === 0;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function findProgressTriple(Learner $learner, Course $course, Module $module, ?Activity $activity): ?array
+    {
+        foreach ($this->tripleStore->getAll($learner->getUsername(), self::PROGRESS_PROPERTY, '', '') as $triple) {
+            $progress = $this->decodeProgress($triple);
+            if (($progress['course'] ?? null) === $course->getTag()
+                && ($progress['module'] ?? null) === $module->getTag()
+                && ($activity === null ? !isset($progress['activity']) : ($progress['activity'] ?? null) === $activity->getTag())
+            ) {
+                return $triple;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $triple
+     *
+     * @return array<string, mixed>
+     */
+    private function decodeProgress(array $triple): array
+    {
+        $progress = json_decode((string)($triple['value'] ?? ''), true);
+
+        return is_array($progress) ? $progress : [];
     }
 }

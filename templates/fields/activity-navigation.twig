@@ -1,96 +1,46 @@
-<nav aria-label="navigation" {{ field.name ? 'data-id="' ~ field.name ~ '"' : ''}}>
-  <ul class="pager pager-lms">
-    {# display the previous button #}
+{{ include_css('extensions/lms/presentation/styles/lms.css') }}
+{% set blocked = conditionsEnabled and conditionsResults and not conditionsResults.conditionsMet %}
+<nav class="lms-pager" aria-label="{{ _t('LMS_ACTIVITY_NAVIGATION') }}" data-id="{{ field.propertyName }}">
+  <div class="lms-pager__previous">
     {% if activity.tag == module.firstActivityTag %}
-      {# if first activity of a module, the previous link is to the current module entry #}
-      <li class="previous">
-        <a href="{{ url({tag:module.tag,params:{course:course.tag}}) }}"
-        {%- if field.moduleModal %} class="bazar-entry modalbox"{% endif -%}
-        >
-          <span aria-hidden="true">&larr;</span>&nbsp;
-          {{- _t('LMS_PREVIOUS') -}}
-        </a>
-      </li>
+      <a class="yw-btn{% if field.moduleModal %} modalbox{% endif %}" href="{{ url({tag: module.tag, params: {course: course.tag}}) }}"{% if field.moduleModal %} data-size="modal-lg"{% endif %}>
+        {{ icon('arrow-left') }} {{ _t('LMS_PREVIOUS') }}
+      </a>
     {% elseif previousActivity %}
-      {# otherwise, the previous link is to the previous activity #}
-      <li class="previous">
-        <a href="{{ url({tag:previousActivity.tag,params:{course:course.tag,module:module.tag}}) }}">
-          <span aria-hidden="true">&larr;</span>&nbsp;
-          {{- _t('LMS_PREVIOUS') -}}
+      <a class="yw-btn" href="{{ url({tag: previousActivity.tag, params: {course: course.tag, module: module.tag}}) }}">
+        {{ icon('arrow-left') }} {{ _t('LMS_PREVIOUS') }}
+      </a>
+    {% endif %}
+  </div>
+  <div class="lms-pager__next">
+    {% set next = nextModule ?: nextActivity %}
+    {% if next %}
+      {% if blocked %}
+        {{ include_javascript('extensions/lms/presentation/javascript/lms.js') }}
+        <a class="yw-btn yw-btn--primary lms-disabled lms-conditions-link"
+           aria-disabled="true"
+           data-conditions-url="{{ url({tag: 'api/lms/activity-navigation-conditions/' ~ course.tag ~ '/' ~ module.tag ~ '/' ~ activity.tag}) }}"
+           data-id="{{ field.propertyName }}">
+          {{ _t('LMS_NEXT') }} {{ icon('arrow-right') }}
         </a>
-      </li>
-    {% endif %}
-    {# display the next button #}
-    {% if activity.tag == module.lastActivityTag %}
-      {% if nextModule %}
-        {# if the current page is the last activity of the module and the module is not the last one,
-        the next link is to the next module entry
-        (no next button is showed for the last activity of the last module) #}
-        <li class="next">
-          {% if not conditionsEnabled or (conditionsEnabled and conditionsResults.conditionsMet) %}
-            <a href="{{ url({tag:nextModule.tag,params:{course:course.tag}}) }}"
-            {%- if field.moduleModal %} class="bazar-entry modalbox"{% endif -%}
-            >
-          {% else %}
-            {% block conditionLink %}
-              {{ include_javascript('tools/lms/libs/lms.js') }}
-              <a class="disabled wait-cursor"
-                onmouseover="checkActivityNavigationConditions(this,'{{ course.tag }}','{{ module.tag }}','{{ activity.tag }}')"
-                data-id="{{ field.propertyName }}">
-            {% endblock %}
-          {% endif %}
-            {{- _t('LMS_NEXT') -}}
-            &nbsp;<span aria-hidden="true">&rarr;</span>
-          </a>
-          {% if conditionsEnabled and not conditionsResults.conditionsMet %}
-            {% block helpContainer %}          
-              {# Add CSS definition #}
-              {{ include_css('tools/lms/presentation/styles/lms.css') }}
-              <div id="{{ field.propertyName }}_conditionLink_help_container"
-                class="activity-navigation-conditions-helper" style="display:none;">
-              </div>
-            {% endblock %}
-          {% endif %}
-        </li>
-      {% endif %}
-    {% else %}
-      {% if nextActivity %}
-        {# otherwise, the current activity is not the last of the module and the next link is set to the next activity #}
-        <li class="next">
-          {% if not conditionsEnabled or (conditionsEnabled and conditionsResults.conditionsMet) %}
-            <a href="{{ url({tag:nextActivity.tag,params:{course:course.tag,module:module.tag}}) }}">
-          {% else %}
-            {{ block('conditionLink') }}
-          {% endif %}
-              {{- _t('LMS_NEXT') -}}
-              &nbsp;<span aria-hidden="true">&rarr;</span>
-            </a>
-          {% if conditionsEnabled and not conditionsResults.conditionsMet %}
-            {{ block('helpContainer') }}
-          {% endif %}
-        </li>
+        <div class="lms-conditions-helper" id="{{ field.propertyName }}_conditions_helper" hidden>
+          <span class="lms-conditions-helper__icon lms-conditions-helper__icon--error" hidden>{{ icon('alert-triangle') }}</span>
+          <span class="lms-conditions-helper__icon lms-conditions-helper__icon--success" hidden>{{ icon('check') }}</span>
+          <div class="lms-conditions-helper__message">{{ conditionsResults.formattedMessages|raw }}</div>
+          <template class="lms-conditions-helper__error">{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_ERROR') }}</template>
+        </div>
+      {% elseif nextModule %}
+        <a class="yw-btn yw-btn--primary{% if field.moduleModal %} modalbox{% endif %}" href="{{ url({tag: nextModule.tag, params: {course: course.tag}}) }}"{% if field.moduleModal %} data-size="modal-lg"{% endif %}>
+          {{ _t('LMS_NEXT') }} {{ icon('arrow-right') }}
+        </a>
+      {% else %}
+        <a class="yw-btn yw-btn--primary" href="{{ url({tag: nextActivity.tag, params: {course: course.tag, module: module.tag}}) }}">
+          {{ _t('LMS_NEXT') }} {{ icon('arrow-right') }}
+        </a>
       {% endif %}
     {% endif %}
-  </ul>
+  </div>
 </nav>
-{% if (nextActivity or nextModule) and conditionsEnabled and not conditionsResults.conditionsMet %}
-  {# Templates for javascript #}
-  <div id="{{ field.propertyName }}_error_icon"
-      class="btn btn-danger btn-icon activity-navigation-view-icon" style="display:none;">
-    <i class="fas fa-exclamation-triangle"></i>
-  </div>
-  <div id="{{ field.propertyName }}_success_icon"
-      class="btn btn-success btn-icon activity-navigation-view-icon" style="display:none;">
-    <i class="fas fa-check"></i>
-  </div>
-  <div id="{{ field.propertyName }}_error_message" style="display:none;">
-    {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_ERROR')|raw }}
-  </div>
+{% if conditionsResults and conditionsResults.reactionsNeeded %}
+  <script>var blockReactionRemove = true; var blockReactionRemoveMessage = {{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_REACTION_NEEDED_HELP_ALERT')|json_encode|raw }};</script>
 {% endif %}
-<script>
-  {% if (nextActivity or nextModule) and conditionsEnabled and not conditionsResults.conditionsMet %}
-    var checkActivityNavigationConditionsURL = '{{ url({tag:'api',handler:'lms/activity-navigation-conditions/'}) }}';
-  {% endif %}
-  var blockReactionRemove = {{ conditionsResults.reactionsNeeded ? 'true': 'false' }};
-  var blockReactionRemoveMessage = '{{ _t('LMS_ACTIVITY_NAVIGATION_CONDITIONS_REACTION_NEEDED_HELP_ALERT') }}';
-</script>

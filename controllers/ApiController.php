@@ -2,424 +2,155 @@
 
 namespace YesWiki\Lms\Controller;
 
-use Symfony\Component\Routing\Annotation\Route;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Attribute\Route;
 use YesWiki\Core\ApiResponse;
 use YesWiki\Core\YesWikiController;
-use YesWiki\Lms\Service\QuizManager;
+use YesWiki\Kernel\Service\UrlFormatter;
 use YesWiki\Lms\Service\ConditionsChecker;
+use YesWiki\Lms\Service\QuizManager;
+use YesWiki\Render\Service\TemplateEngine;
 
+/** `/api/lms/…`: quiz results read, saved and deleted, and the navigation conditions of an activity. */
 class ApiController extends YesWikiController
 {
-    
-    /**
-     * Get quiz's results for a user, course, module, activity and quizId
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAUserAndAQuiz($userId, $courseId, $moduleId, $activityId, $quizId)
+    private const OPTIONAL = ['courseId' => null, 'moduleId' => null, 'activityId' => null, 'quizId' => null];
+
+    #[Route('/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', methods: ['GET'], defaults: self::OPTIONAL, options: ['acl' => ['public', '+']])]
+    public function getQuizResultsForAUser(Request $request, string $userId, ?string $courseId, ?string $moduleId, ?string $activityId, ?string $quizId): ApiResponse
     {
-        $result = $this->getService(QuizManager::class)
-                ->getQuizResults($userId, $courseId, $moduleId, $activityId, $quizId);
-        $code = ($result[QuizManager::STATUS_LABEL] == QuizManager::STATUS_CODE_OK)
-        ? 200 // OK
-        : (
-            ($result[QuizManager::STATUS_LABEL] == QuizManager::STATUS_CODE_ERROR)
-            ? 500 // server error
-            : 400 // no result
-        );
-        return new ApiResponse(['code' => $code]+$result, $code);
+        return $this->quizResults($request, $userId, $courseId, $moduleId, $activityId, $quizId);
     }
 
-    /**
-     * Get quizzes' results for a user, course, module, activity
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAUserAndAnActivity($userId, $courseId, $moduleId, $activityId)
+    #[Route('/api/lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', methods: ['GET'], defaults: self::OPTIONAL, options: ['acl' => ['public', '+']])]
+    public function getQuizResults(Request $request, ?string $courseId, ?string $moduleId, ?string $activityId, ?string $quizId): ApiResponse
     {
-        return $this->getQuizResultsForAUserAndAQuiz($userId, $courseId, $moduleId, $activityId, null);
-    }
-    
-    /**
-     * Get quizzes' results for a user, course, module
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAUserAndAModule($userId, $courseId, $moduleId)
-    {
-        return $this->getQuizResultsForAUserAndAQuiz($userId, $courseId, $moduleId, null, null);
-    }
-    
-    /**
-     * Get quizzes' results for a user, course
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAUserAndACourse($userId, $courseId)
-    {
-        return $this->getQuizResultsForAUserAndAQuiz($userId, $courseId, null, null, null);
-    }
-    
-    /**
-     * Get quizzes' results for a user, course
-     * @Route("/api/lms/users/{userId}/quizresults",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAUser($userId)
-    {
-        return $this->getQuizResultsForAUserAndAQuiz(
-            $userId,
-            $_GET['course'] ?? null,
-            $_GET['module'] ??  null,
-            $_GET['activity'] ?? null,
-            null
-        );
+        return $this->quizResults($request, null, $courseId, $moduleId, $activityId, $quizId);
     }
 
-    /**
-     * Get quiz's results for a course, module, activity and quizId (all users for admins otherwise only for current user)
-     * @Route("/api/lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAQuiz($courseId, $moduleId, $activityId, $quizId)
+    #[Route('/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', methods: ['POST'], options: ['acl' => ['public', '+']])]
+    public function saveQuizResultForAUser(Request $request, string $userId, string $courseId, string $moduleId, string $activityId, string $quizId): ApiResponse
     {
-        return $this->getQuizResultsForAUserAndAQuiz(null, $courseId, $moduleId, $activityId, $quizId);
-    }
-    
-    /**
-     * Get quiz's results for a course, module, activity (all users for admins otherwise only for current user)
-     * @Route("/api/lms/quizresults/{courseId}/{moduleId}/{activityId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAnActivity($courseId, $moduleId, $activityId)
-    {
-        return $this->getQuizResultsForAUserAndAQuiz(null, $courseId, $moduleId, $activityId, null);
-    }
-    
-    /**
-     * Get quiz's results for a course, module (all users for admins otherwise only for current user)
-     * @Route("/api/lms/quizresults/{courseId}/{moduleId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForAModule($courseId, $moduleId)
-    {
-        return $this->getQuizResultsForAUserAndAQuiz(null, $courseId, $moduleId, null, null);
+        return $this->saveQuizResult($request, $userId, $courseId, $moduleId, $activityId, $quizId);
     }
 
-    /**
-     * Get quiz's results for a course (all users for admins otherwise only for current user)
-     * @Route("/api/lms/quizresults/{courseId}",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResultsForACourse($courseId)
+    #[Route('/api/lms/users/{userId}/quizresults/{quizId}', methods: ['POST'], options: ['acl' => ['public', '+']])]
+    public function saveQuizResultForAUserByPost(Request $request, string $userId, string $quizId): ApiResponse
     {
-        return $this->getQuizResultsForAUserAndAQuiz(null, $courseId, null, null, null);
-    }
-
-    /**
-     * Get quiz's results  (all users for admins otherwise only for current user)
-     * @Route("/api/lms/quizresults",methods={"GET"},options={"acl":{"public","+"}})
-     */
-    public function getQuizResults()
-    {
-        return $this->getQuizResultsForAUserAndAQuiz(
-            null,
-            $_GET['course'] ?? null,
-            $_GET['module'] ??  null,
-            $_GET['activity'] ?? null,
-            null
-        );
-    }
-    
-    /**
-     * save quiz's result for a user, course, module, activity and quizId
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}",methods={"POST"},options={"acl":{"public","+"}})
-     *
-     * Save quiz result for a learner with result as percent in float in $_POST['result']
-     */
-    public function saveQuizResultForAUserAndAQuiz($userId, $courseId, $moduleId, $activityId, $quizId)
-    {
-        /* check $_POST */
-        if (!isset($_POST[QuizManager::RESULT_LABEL])) {
-            return new ApiResponse(
-                [QuizManager::STATUS_LABEL => QuizManager::STATUS_CODE_ERROR,
-                QuizManager::MESSAGE_LABEL => 'you must define $_POST[\''.QuizManager::RESULT_LABEL.'\']']
-            );
-        }
-
-        $result = $this->getService(QuizManager::class)
-                    ->saveQuizResultForAUserAndAQuiz($userId, $courseId, $moduleId, $activityId, $quizId, floatval($_POST['result']));
-        $code = ($result[QuizManager::STATUS_LABEL] == QuizManager::STATUS_CODE_OK)
-            ? 200 // OK
-            : 400 // bad request or error
-            ;
-        return new ApiResponse(['code' => $code]+$result, $code);
-    }
-
-    /**
-     * save quiz's result for a user, course, module, activity and quizId
-     * @Route("/api/lms/users/{userId}/quizresults/{quizId}",methods={"POST"},options={"acl":{"public","+"}})
-     *
-     * Save quiz result for a learner with result as percent in float in $_POST['result']
-     */
-    public function saveQuizResultForAUserAndAQuizByPost($userId, $quizId)
-    {
-        /* check $_POST */
-        foreach ([QuizManager::RESULT_LABEL,'course','module','activity'] as $key) {
-            if (!isset($_POST[$key])) {
-                $code= 400;
-                return new ApiResponse(
-                    [
-                        'code' => $code,
-                        QuizManager::STATUS_LABEL => QuizManager::STATUS_CODE_ERROR,
-                        QuizManager::MESSAGE_LABEL => 'you must define $_POST[\''.$key.'\']'
-                    ],
-                    $code
-                );
+        foreach (['course', 'module', 'activity'] as $key) {
+            if (!$request->request->has($key)) {
+                return $this->response([QuizManager::STATUS_LABEL => QuizManager::STATUS_CODE_ERROR, QuizManager::MESSAGE_LABEL => "you must define \$_POST['$key']"], 400);
             }
         }
 
-        return $this->saveQuizResultForAUserAndAQuiz(
+        return $this->saveQuizResult(
+            $request,
             $userId,
-            $_POST['course'],
-            $_POST['module'],
-            $_POST['activity'],
-            $quizId,
-            floatval($_POST[QuizManager::RESULT_LABEL])
+            (string)$request->request->get('course'),
+            (string)$request->request->get('module'),
+            (string)$request->request->get('activity'),
+            $quizId
         );
     }
-    
-    /**
-     * save quiz's result for the connected user and for course, module, activity and quizId
-     * @Route("/api/lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}",methods={"POST"},options={"acl":{"public","+"}})
-     *
-     * Save quiz result for a learner with result as percent in float in $_POST['result']
-     */
-    public function saveQuizResultForAQuiz($courseId, $moduleId, $activityId, $quizId)
+
+    #[Route('/api/lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', methods: ['POST'], options: ['acl' => ['public', '+']])]
+    public function saveQuizResultForCurrentUser(Request $request, string $courseId, string $moduleId, string $activityId, string $quizId): ApiResponse
     {
-        return $this->saveQuizResultForAUserAndAQuiz(null, $courseId, $moduleId, $activityId, $quizId);
+        return $this->saveQuizResult($request, null, $courseId, $moduleId, $activityId, $quizId);
     }
 
-    /**
-     * delete quiz's result for a user and for course, module, activity and quizId
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAUserAndAQuiz($userId, $courseId, $moduleId, $activityId, $quizId)
+    #[Route('/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', methods: ['DELETE'], defaults: self::OPTIONAL, options: ['acl' => ['+']])]
+    public function deleteQuizResultsForAUser(string $userId, ?string $courseId, ?string $moduleId, ?string $activityId, ?string $quizId): ApiResponse
     {
-        $result = $this->getService(QuizManager::class)
-                ->deleteQuizResults($userId, $courseId, $moduleId, $activityId, $quizId);
-        $code = ($result[QuizManager::STATUS_LABEL] == QuizManager::STATUS_CODE_OK)
-            ? 200 // OK
-            : (
-                ($result[QuizManager::STATUS_LABEL] == QuizManager::STATUS_CODE_ERROR)
-                ? 500 // server error
-                : 400 // no result
-            );
-        return new ApiResponse(['code' => $code]+$result, $code);
+        return $this->deleteQuizResults($userId, $courseId, $moduleId, $activityId, $quizId);
     }
 
-    /**
-     * delete quiz's result for a user and for course, module, activity
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAUserAndAnActivity($userId, $courseId, $moduleId, $activityId)
+    #[Route('/api/lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', methods: ['DELETE'], defaults: self::OPTIONAL, options: ['acl' => ['+']])]
+    public function deleteQuizResultsForAll(?string $courseId, ?string $moduleId, ?string $activityId, ?string $quizId): ApiResponse
     {
-        return $this->deleteQuizResultsForAUserAndAQuiz($userId, $courseId, $moduleId, $activityId, null);
-    }
-    /**
-     * delete quiz's result for a user and for course, module
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}/{moduleId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAUserAndAModule($userId, $courseId, $moduleId)
-    {
-        return $this->deleteQuizResultsForAUserAndAQuiz($userId, $courseId, $moduleId, null, null);
-    }
-    /**
-     * delete quiz's result for a user and for course
-     * @Route("/api/lms/users/{userId}/quizresults/{courseId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAUserAndACourse($userId, $courseId)
-    {
-        return $this->deleteQuizResultsForAUserAndAQuiz($userId, $courseId, null, null, null);
-    }
-    /**
-     * delete quiz's result for a user
-     * @Route("/api/lms/users/{userId}/quizresults",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAUser($userId)
-    {
-        return $this->deleteQuizResultsForAUserAndAQuiz($userId, null, null, null, null);
+        return $this->deleteQuizResults(null, $courseId, $moduleId, $activityId, $quizId);
     }
 
-    /**
-     * delete quiz's result for all users and for course, module, activity and quizId
-     * @Route("/api/lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAQuiz($courseId, $moduleId, $activityId, $quizId)
+    #[Route('/api/lms/activity-navigation-conditions/{courseId}/{moduleId}/{activityId}', methods: ['GET'], options: ['acl' => ['public', '+']])]
+    public function checkActivityNavigationConditions(string $courseId, string $moduleId, string $activityId): ApiResponse
     {
-        return $this->deleteQuizResultsForAUserAndAQuiz(null, $courseId, $moduleId, $activityId, $quizId);
+        $result = $this->getService(ConditionsChecker::class)->checkActivityNavigationConditions($courseId, $moduleId, $activityId);
+        $code = $result->getErrorStatus() ? 400 : 200;
+
+        return $this->response($result->jsonSerialize(), $code);
     }
 
-    /**
-     * delete quiz's result for all users and for course, module, activity
-     * @Route("/api/lms/quizresults/{courseId}/{moduleId}/{activityId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAnActivity($courseId, $moduleId, $activityId)
+    #[Route('/api/lms', methods: ['GET'], options: ['acl' => ['public']])]
+    public function onlineDoc(): Response
     {
-        return $this->deleteQuizResultsForAUserAndAQuiz(null, $courseId, $moduleId, $activityId, null);
+        return new Response($this->getService(TemplateEngine::class)->renderPage($this->getDocumentation()));
     }
 
-    /**
-     * delete quiz's result for all users and for course, module
-     * @Route("/api/lms/quizresults/{courseId}/{moduleId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForAModule($courseId, $moduleId)
+    /** The lms part of `/api`'s documentation. */
+    public function getDocumentation(): string
     {
-        return $this->deleteQuizResultsForAUserAndAQuiz(null, $courseId, $moduleId, null, null);
+        $url = $this->getService(UrlFormatter::class);
+        $api = fn (string $path) => htmlspecialchars($url->href('', 'api/lms/' . $path));
+
+        return $this->getService(TemplateEngine::class)->render('@lms/api-documentation.twig', [
+            'quizResults' => $api('users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}'),
+            'allQuizResults' => $api('quizresults/{courseId}/{moduleId}/{activityId}/{quizId}'),
+            'byPost' => $api('users/{userId}/quizresults/{quizId}'),
+            'conditions' => $api('activity-navigation-conditions/{courseId}/{moduleId}/{activityId}'),
+            'statusOk' => QuizManager::STATUS_CODE_OK,
+            'statusError' => QuizManager::STATUS_CODE_ERROR,
+            'statusNoResult' => QuizManager::STATUS_CODE_NO_RESULT,
+        ]);
     }
 
-    /**
-     * delete quiz's result for all users and for course
-     * @Route("/api/lms/quizresults/{courseId}",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResultsForACourse($courseId)
+    private function quizResults(Request $request, ?string $userId, ?string $courseId, ?string $moduleId, ?string $activityId, ?string $quizId): ApiResponse
     {
-        return $this->deleteQuizResultsForAUserAndAQuiz(null, $courseId, null, null, null);
-    }
-
-    /**
-     * delete quiz's result for all users
-     * @Route("/api/lms/quizresults",methods={"DELETE"},options={"acl":{"+"}})
-     */
-    public function deleteQuizResults()
-    {
-        return $this->deleteQuizResultsForAUserAndAQuiz(null, null, null, null, null);
-    }
-
-    /**
-     * @Route("/api/lms/activity-navigation-conditions/{courseId}/{moduleId}/{activityId}",options={"acl":{"public","+"}})
-     */
-    public function checkActivityNavigationConditions($courseId, $moduleId, $activityId)
-    {
-        /* start buffer for api */
-        ob_start();
-        $result = $this->getService(ConditionsChecker::class)
-            ->checkActivityNavigationConditions($courseId, $moduleId, $activityId);
-
-        // error + fetch trigger_errors on message
-        $triggerErrorsMessage = ob_get_contents() ;
-        ob_get_clean();
-        if (!empty($triggerErrorsMessage)) {
-            $result->addMessage($triggerErrorsMessage);
+        if ($courseId === null) {
+            $courseId = $this->queryValue($request, 'course');
+            $moduleId = $this->queryValue($request, 'module');
+            $activityId = $this->queryValue($request, 'activity');
         }
+        $result = $this->getService(QuizManager::class)->getQuizResults($userId, $courseId, $moduleId, $activityId, $quizId);
 
-        $code = ($result->getErrorStatus())
-            ? 400 // Not OK
-            : 200; //OK
-        return new ApiResponse(['code'=>$code]+$result->jsonSerialize(), $code);
+        return $this->response($result, match ($result[QuizManager::STATUS_LABEL]) {
+            QuizManager::STATUS_CODE_OK => 200,
+            QuizManager::STATUS_CODE_ERROR => 500,
+            default => 400,
+        });
     }
 
-    /**
-     * Display lms api documentation
-     *
-     * @return string
-     */
-    public function getDocumentation()
+    private function saveQuizResult(Request $request, ?string $userId, string $courseId, string $moduleId, string $activityId, string $quizId): ApiResponse
     {
-        $output = '<h2>Extension LMS</h2>';
+        if (!$request->request->has(QuizManager::RESULT_LABEL)) {
+            return $this->response([QuizManager::STATUS_LABEL => QuizManager::STATUS_CODE_ERROR, QuizManager::MESSAGE_LABEL => "you must define \$_POST['result']"], 400);
+        }
+        $result = $this->getService(QuizManager::class)->saveQuizResultForAUserAndAQuiz($userId, $courseId, $moduleId, $activityId, $quizId, (float)$request->request->get(QuizManager::RESULT_LABEL));
 
-        $output .= 'The following codes give quiz\'s results:<br />';
-        $output .= 'GET <a href="';
-        $output .= $this->wiki->Href('lms/users/TestUser/quizresults/test-course/test-module/test-activity/test-id', 'api');
-        $output .= '"><code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', 'api');
-        $output .= '</code></a> for a quiz<br />';
-        $output .= 'GET <a href="';
-        $output .= $this->wiki->Href('lms/users/TestUser/quizresults/test-course/test-module/test-activity', 'api');
-        $output .= '"><code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}', 'api');
-        $output .= '</code></a> for all quizzes of an activity<br />';
-        $output .= 'GET <a href="';
-        $output .= $this->wiki->Href('lms/users/TestUser/quizresults/test-course/test-module', 'api');
-        $output .= '"><code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}/{moduleId}', 'api');
-        $output .= '</code></a> for all quizzes of all activities of a module<br />';
-        $output .= 'GET <a href="';
-        $output .= $this->wiki->Href('lms/users/TestUser/quizresults/test-course', 'api');
-        $output .= '"><code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}', 'api');
-        $output .= '</code></a> for all quizzes of all modules of a course<br />';
-        $output .= 'GET <a href="';
-        $output .= $this->wiki->Href('lms/users/TestUser/quizresults', 'api');
-        $output .= '"><code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults', 'api');
-        $output .= '</code></a> for all quizzes for the user<br />';
-        $output .= '<br /><b>All routes can be used without \'/users/{userId}/\' to get all quizzes for all users<br>';
-        $output .= 'if connected as admin (otherwise current user)</b>. Example:<br />';
-        $output .= 'GET <a href="';
-        $output .= $this->wiki->Href('lms/quizresults/test-course/test-module/test-activity', 'api');
-        $output .= '"><code>';
-        $output .= $this->wiki->Href('lms/quizresults/{courseId}/{moduleId}/{activityId}', 'api');
-        $output .= '</code></a> for all quizzes of an activity for all users<br />';
-        $output .= '<br />Results in json<br />';
-        $output .= 'Error:<br />';
-        $output .= '<code>["'.QuizManager::STATUS_LABEL.'":'.QuizManager::STATUS_CODE_ERROR.',';
-        $output .= '"'.QuizManager::MESSAGE_LABEL.'":"error message if needed"]</code><br />';
-        $output .= 'Success:<br />';
-        $output .= '<code>["'.QuizManager::STATUS_LABEL.'":'.QuizManager::STATUS_CODE_OK.',';
-        $output .= '"'.QuizManager::RESULTS_LABEL.'":[{...},{...},<br>';
-        $output .= '{"learner":"userId","course":"courseId","module":"moduleId","activity":"activityId",<br>';
-        $output .= '"quizId":"quizId","log_time":"2021-01-01 01:23:22","'.QuizManager::RESULT_LABEL.'":"32"}]]// value in percent</code><br />';
-        $output .= 'No results:<br />';
-        $output .= '<code>["'.QuizManager::STATUS_LABEL.'":'.QuizManager::STATUS_CODE_NO_RESULT.']</code><br />';
-        $output .= '<b>You must sent cookies to be connected as learner or admin.</b><br />';
+        return $this->response($result, $result[QuizManager::STATUS_LABEL] === QuizManager::STATUS_CODE_OK ? 200 : 400);
+    }
 
-        $output .= '<br />GET <a href="';
-        $output .= $this->wiki->Href('lms/quizresults/test-course/test-module/test-activity/test-id', 'api');
-        $output .= '"><code>';
-        $output .= $this->wiki->Href('lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', 'api');
-        $output .= '</code></a><br />';
-        $output .= 'Same as previous but for current connected learner<br />';
-        
-        $urlSaveQuizResult = $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', 'api');
-        $output .= '<br />The following code :<br />';
-        $output .= 'POST <b><code>'.$urlSaveQuizResult.'</code></b><br />';
-        $output .= 'saves data float value sent in $_POST[\'result\'] for the specified user<br />';
-        $output .= 'Return:<br />';
-        $output .= '<code>["'.QuizManager::STATUS_LABEL.'":'.QuizManager::STATUS_CODE_OK.' = OK/';
-        $output .= QuizManager::STATUS_CODE_ERROR.' = error,<br />';
-        $output .= '"message":"error message"]</code><br />';
-        $output .= '<b>You must sent cookies to be connected as learner or admin.</b><br />';
-        
-        $output .= '<br />POST <b><code>';
-        $output .= $this->wiki->Href('lms/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', 'api');
-        $output .= '</code></b><br />';
-        $output .= 'Same as previous but for current connected learner<br />';
+    private function deleteQuizResults(?string $userId, ?string $courseId, ?string $moduleId, ?string $activityId, ?string $quizId): ApiResponse
+    {
+        $result = $this->getService(QuizManager::class)->deleteQuizResults($userId, $courseId, $moduleId, $activityId, $quizId);
 
-        
-        $output .= '<br />The following codes delete quiz\'s results:<br />';
-        $output .= 'DELETE <code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}/{quizId}', 'api');
-        $output .= '</code> for a quiz<br />';
-        $output .= 'DELETE <code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}/{moduleId}/{activityId}', 'api');
-        $output .= '</code> for all quizzes of an activity<br />';
-        $output .= 'DELETE <code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}/{moduleId}', 'api');
-        $output .= '</code> for all quizzes of a module<br />';
-        $output .= 'DELETE <code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults/{courseId}', 'api');
-        $output .= '</code> for all quizzes of a course<br />';
-        $output .= 'DELETE <code>';
-        $output .= $this->wiki->Href('lms/users/{userId}/quizresults', 'api');
-        $output .= '</code> for all quizzes of a user<br />';
-        $output .= 'DELETE <code>';
-        $output .= $this->wiki->Href('lms/quizresults', 'api');
-        $output .= '</code> for all quizzes of all user<br />';
-        $output .= '<b>You must sent cookies to be connected as admin.</b><br />';
+        return $this->response($result, match ($result[QuizManager::STATUS_LABEL]) {
+            QuizManager::STATUS_CODE_OK => 200,
+            QuizManager::STATUS_CODE_ERROR => 500,
+            default => 400,
+        });
+    }
 
-        $urlCheckConditions = $this->wiki->Href('', 'api/lms/activity-navigation-conditions/{courseId}/{moduleId}/{activityId}');
-        $output .= '<br />The following code :<br />';
-        $output .= 'GET <code>'.$urlCheckConditions.'</code><br />';
-        $output .= 'gives for {activity} of {module} of {course} for the current user :<br />';
-        $output .= '<code>[code:HTML_CODE,<br />';
-        $output .= 'conditionsMet:true/false,<br />';
-        $output .= 'errorStatus:true/false",<br />';
-        $output .= 'reactionsNeeded:true/false,<br />';
-        $output .= '(optionnal) url:"https://...",<br />';
-        $output .= 'messages:[...],<br />';
-        $output .= 'formattedMessages:"<.....>"]</code><br />';
-        return $output;
+    private function queryValue(Request $request, string $name): ?string
+    {
+        $value = $request->query->get($name);
+
+        return is_scalar($value) && (string)$value !== '' ? (string)$value : null;
+    }
+
+    /** @param array<string, mixed> $data */
+    private function response(array $data, int $code): ApiResponse
+    {
+        return new ApiResponse(['code' => $code] + $data, $code);
     }
 }

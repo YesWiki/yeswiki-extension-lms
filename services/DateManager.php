@@ -1,14 +1,13 @@
 <?php
 
-
 namespace YesWiki\Lms\Service;
 
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Carbon\CarbonInterval;
-use Exception;
-use YesWiki\Wiki;
+use YesWiki\Kernel\Service\LanguageService;
 
+/** Dates and durations as the LMS stores and shows them, in the language this request is served in. */
 class DateManager
 {
     public const TIME_FORMAT_WITH_COLONS = '%H:%I:%S';
@@ -16,15 +15,9 @@ class DateManager
     public const DATETIME_FORMAT = 'Y-m-d H:i:s';
     public const LONG_DATE_ISOFORMAT = 'LL';
     public const LONG_DATETIME_ISOFORMAT = 'LLLL';
-    protected $config;
 
-    /**
-     * DateManager constructor
-     * @param Wiki $wiki the injected Wiki instance
-     */
-    public function __construct(Wiki $wiki)
+    public function __construct(private readonly LanguageService $languageService)
     {
-        $this->config = $wiki->config;
     }
 
     public function createIntervalFromMinutes(int $minutes): CarbonInterval
@@ -35,34 +28,30 @@ class DateManager
     public function createIntervalFromString(string $durationString): ?CarbonInterval
     {
         try {
-            return CarbonInterval::createFromFormat(
-                self::TIME_FORMAT_WITH_COLONS_FOR_IMPORT,
-                $durationString
-            )->cascade();
-        } catch (Exception $e) {
-            //error_log("Error by parsing the interval. The format '00:00:00' is expected but '$durationString' is given");
+            return CarbonInterval::createFromFormat(self::TIME_FORMAT_WITH_COLONS_FOR_IMPORT, $durationString)->cascade();
+        } catch (\Throwable) {
             return null;
         }
     }
 
     public function createDatetimeFromString(string $dateStr): ?Carbon
     {
-        $date = Carbon::createFromFormat(self::DATETIME_FORMAT, $dateStr);
-        // TODO manage the timezone
-        if (!$date) {
-            //error_log("Error by parsing the date. The format 'Y-m-d H:i:s' is expected but '$dateStr' is given");
+        try {
+            $date = Carbon::createFromFormat(self::DATETIME_FORMAT, $dateStr);
+        } catch (\Throwable) {
             return null;
         }
-        $date->locale($GLOBALS['prefered_language']);
-        return $date;
+        if (!$date instanceof Carbon) {
+            return null;
+        }
+
+        return $this->localized($date);
     }
 
+    /** "25:05:00" for a day and five minutes: the hours are never folded into days. */
     public function formatTimeWithColons(CarbonInterval $duration): string
     {
-        // create new CarbonInterval to set total hours without cascade
-        // difference between 2021-01-01 00:00:00 and 2021-01-02 01:05:00 should give 25:05:00
-        // whereas $duration->format(self::TIME_FORMAT_WITH_COLONS) gives 01:05:00
-        return CarbonInterval::hours($duration->totalHours)
+        return CarbonInterval::hours((int)floor($duration->totalHours))
             ->minutes($duration->minutes)
             ->seconds($duration->seconds)
             ->format(self::TIME_FORMAT_WITH_COLONS);
@@ -70,17 +59,17 @@ class DateManager
 
     public function formatDatetime(Carbon $date): string
     {
-        return $date->locale($GLOBALS['prefered_language'])->format(self::DATETIME_FORMAT);
+        return $this->localized($date)->format(self::DATETIME_FORMAT);
     }
 
     public function formatLongDate(Carbon $date): string
     {
-        return $date->locale($GLOBALS['prefered_language'])->isoFormat(self::LONG_DATE_ISOFORMAT);
+        return $this->localized($date)->isoFormat(self::LONG_DATE_ISOFORMAT);
     }
 
     public function formatLongDatetime(Carbon $date): string
     {
-        return $date->locale($GLOBALS['prefered_language'])->isoFormat(self::LONG_DATETIME_ISOFORMAT);
+        return $this->localized($date)->isoFormat(self::LONG_DATETIME_ISOFORMAT);
     }
 
     public function diffToNowInReadableFormat(Carbon $date): string
@@ -90,9 +79,14 @@ class DateManager
 
     public function diffDatesInReadableFormat(Carbon $fromDate, Carbon $toDate): string
     {
-        return $toDate->locale($GLOBALS['prefered_language'])->DiffForHumans(
-            $fromDate,
-            CarbonInterface::DIFF_ABSOLUTE
-        );
+        return $this->localized($toDate)->diffForHumans($fromDate, CarbonInterface::DIFF_ABSOLUTE);
+    }
+
+    private function localized(Carbon $date): Carbon
+    {
+        $copy = $date->copy();
+        $copy->locale($this->languageService->preferredLanguage());
+
+        return $copy;
     }
 }

@@ -1,0 +1,24 @@
+{{ include_css('extensions/lms/presentation/styles/lms.css') }}
+<div class="lms-course{% if learner and learner.isAdmin %} lms-course--admin{% endif %}">
+  <h1 class="lms-course__title">{{ course.title }}</h1>
+  {% if description is not empty %}<div class="lms-course__description">{{ description|raw }}</div>{% endif %}
+  {% if cards is empty %}
+    <div class="yw-alert yw-alert--info">{{ learner and learner.isAdmin ? _t('LMS_ADMIN_NO_MODULES') : _t('LMS_NO_MODULES') }}</div>
+  {% else %}
+    <div class="lms-module-list">
+      {% for card in cards %}
+        {{ include('@lms/module-card.twig', card) }}
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if learner and learner.isAdmin %}
+    <aside class="lms-admin-infos">
+      <h2>{{ _t('LMS_RESERVED_FOR_ADMINS') }}</h2>
+      <p><strong>{{ _t('LMS_ACTIVITY_SCRIPTING') }}</strong> : {{ course.isActivityScripted ? _t('YES') : _t('NO') }}</p>
+      <p><strong>{{ _t('LMS_MODULE_SCRIPTING') }}</strong> : {{ course.isModuleScripted ? _t('YES') : _t('NO') }}</p>
+      <a href="{{ url({tag: 'ProgressDashboard', params: {course: course.tag}}) }}" class="yw-btn yw-btn--primary">
+        {{ icon('chart-bar') }} {{ _t('LMS_VIEW_PROGRESS_DASHBOARD') }}
+      </a>
+    </aside>
+  {% endif %}
+</div>

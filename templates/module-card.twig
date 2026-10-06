@@ -1,40 +1,34 @@
-{% from "@lms/datetime-macros.twig" import displayTime %}
-{% block module_card %}
-    <div class="module-card status-{{ module.status(course) }}">
-    <div class="module-image">
-        <a {% if not disabledLink %}href="{{ activityLink }}"{% endif %} class="launch-module{% if disabledLink %} disabled{% endif %}">
-            {% if image is not null %}<img src="{{ image|e }}" alt="Image du module {{ module.title }}" />{% endif %}
-        </a>
+{% from '@lms/datetime-macros.twig' import displayTime %}
+<article class="lms-module-card lms-status-{{ status }}">
+  {% if image %}
+    <div class="lms-module-card__image">
+      <a {% if not disabledLink %}href="{{ activityLink }}"{% endif %} class="lms-launch-module{% if disabledLink %} lms-disabled{% endif %}" tabindex="-1">
+        <img src="{{ image starts with 'http' ? image : urlImage({fileName: image, width: imageSize, height: imageSize, mode: 'fit'}) }}" alt="" loading="lazy">
+      </a>
     </div>
-    <div class="module-content">
-        <h3 class="module-title"><a {% if not disabledLink %}href="{{ activityLink }}"{% endif %} class="launch-module{% if disabledLink %} disabled{% endif %}">{{ module.title }}</a></h3>
-        {% if module.description is not null %}<div class="description-module">{{ format(module.description) | raw }}</div>{% endif %}
-        <small class="module-status"><em>{{ statusMsg }}.</em></small>
+  {% endif %}
+  <div class="lms-module-card__content">
+    <h3 class="lms-module-card__title">
+      <a {% if not disabledLink %}href="{{ activityLink }}"{% endif %} class="lms-launch-module{% if disabledLink %} lms-disabled{% endif %}">{{ module.title }}</a>
+    </h3>
+    {% if module.description is not null %}<div class="lms-module-card__description">{{ format(module.description)|raw }}</div>{% endif %}
+    <small class="lms-module-status">{{ statusMsg }}</small>
+  </div>
+  <div class="lms-module-card__side">
+    {% set nbActivities = module.activities|length %}
+    <div class="lms-module-card__infos">
+      <div>{{ icon('list-check') }} <strong>{{ nbActivities > 1 ? _t('LMS_ACTIVITIES') : _t('LMS_ACTIVITY') }}</strong> : {{ nbActivities }}</div>
+      <div>{{ icon('hourglass') }} <strong>{{ _t('LMS_ESTIMATED_TIME') }}</strong> : {{ displayTime(module.duration) }}</div>
     </div>
-    <div class="module-activities">
-        <div class="activities-infos">
-            <div class="activities-numbers">
-                {%  set nbActivities = module.activities|length %}
-                <strong><i class="fas fa-chalkboard-teacher fa-fw"></i> {{ (nbActivities > 1 ? _t('LMS_ACTIVITIES') : _t('LMS_ACTIVITY')) }}</strong>
-                : {{ nbActivities }}
-            </div>
-            <div class="activities-duration"><strong><i class="fas fa-hourglass-half fa-fw"></i> {{ _t('LMS_ESTIMATED_TIME') }}</strong>
-                : {{ displayTime(module.duration) }}
-            </div>
-        </div>
-        <div class="activities-action">
-            <a {% if not disabledLink %}href="{{ activityLink }}"{% endif %} class="btn btn-primary btn-block launch-module{% if disabledLink %} disabled{% endif %}">
-                <i class="fas fa-play fa-fw"></i>{{ labelStart }}
-            </a>
-            {% if learner and learner.isAdmin %}
-                <a href="{{ url({tag: module.tag, handler: 'edit'}) }}" class="btn btn-default btn-xs">
-                    <i class="fa fa-pencil-alt"></i> {{ _t('BAZ_MODIFIER')}}
-                </a>
-                <a href="{{ url({tag : module.tag, handler: 'deletepage'}) }}" class="btn btn-danger btn-xs">
-                    <i class="fa fa-trash"></i>
-                </a>
-            {% endif %}
-        </div>
+    <div class="lms-module-card__actions">
+      {% if disabledLink %}
+        <span class="yw-btn yw-btn--primary yw-btn--block lms-disabled" aria-disabled="true">{{ icon('player-play') }} {{ labelStart }}</span>
+      {% else %}
+        <a href="{{ activityLink }}" class="yw-btn yw-btn--primary yw-btn--block lms-launch-module">{{ icon('player-play') }} {{ labelStart }}</a>
+      {% endif %}
+      {% if hasAccess('write', module.tag) %}
+        <a href="{{ url({tag: module.tag, handler: 'edit'}) }}" class="yw-btn yw-btn--sm" title="{{ _t('BAZ_MODIFIER') }}">{{ icon('pencil') }} {{ _t('BAZ_MODIFIER') }}</a>
+      {% endif %}
     </div>
-    </div>
-{% endblock %}
+  </div>
+</article>
