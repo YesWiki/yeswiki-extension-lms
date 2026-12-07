@@ -87,6 +87,8 @@ $GLOBALS['translations'] = array_merge(
         'LMS_UPDATE_ELAPSED_TIME_MODULE' => 'le module',
         'LMS_UPDATE_ELAPSED_TIME_ACTIVITY' => 'l\'activté',
         'LMS_UPDATE_ELAPSED_TIME_MINUTES' => 'minutes',
+        'LMS_UPDATE_CONFIRM' => 'La mise à jour de l\'extension LMS modifie ses formulaires, listes et pages.',
+        'LMS_UPDATE_CONFIRM_BUTTON' => 'Lancer la mise à jour LMS',
 
         // action importcourses
         'LMS_IMPORT_TOKEN' => 'Token du site distant',

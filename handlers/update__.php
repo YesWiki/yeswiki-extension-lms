@@ -16,9 +16,9 @@ namespace YesWiki;
 use YesWiki\Bazar\Service\EntryManager;
 use YesWiki\Bazar\Service\FormManager;
 use YesWiki\Core\Service\AclService;
+use YesWiki\Core\Service\RequestGuard;
 use YesWiki\Lms\Service\LearnerManager;
 
-// Verification de securite
 if (!defined("WIKINI_VERSION")) {
     die("acc&egrave;s direct interdit");
 }
@@ -101,7 +101,6 @@ acls*** + ***@admins***comments-closed***');
  */
 function checkAndAddForm(&$plugin_output_new, $formId, $formName, $formeDescription, $formTemplate)
 {
-    // test if the activite form exists, if not, install it
     $result = $GLOBALS['wiki']->Query('SELECT 1 FROM ' . $GLOBALS['wiki']->config['table_prefix'] . 'nature WHERE bn_id_nature = '
         . $formId . ' LIMIT 1');
     if (mysqli_num_rows($result) == 0) {
@@ -161,29 +160,53 @@ function updateCommentAcl($formId, $wiki)
     }
 }
 
+/**
+ * Puts the LMS report into the update page, after the handler's output when its marker is there, or before the body's end.
+ */
+function addToUpdateOutput(&$plugin_output_new, $content)
+{
+    $marker = '<!-- end handler /update -->';
+    if (str_contains($plugin_output_new, $marker)) {
+        $plugin_output_new = str_replace($marker, $content . $marker, $plugin_output_new);
+    } elseif (($position = strripos($plugin_output_new, '</body>')) !== false) {
+        $plugin_output_new = substr_replace($plugin_output_new, $content, $position, 0);
+    } else {
+        $plugin_output_new .= $content;
+    }
+}
+
 $learnerManager = $GLOBALS['wiki']->services->get(LearnerManager::class);
-// the current learner
 $learner = $learnerManager->getLearner();
+$requestGuard = $this->services->get(RequestGuard::class);
+
+if (!$requestGuard->linkIsSigned($this->request)) {
+    if ($learner && $learner->isAdmin()) {
+        addToUpdateOutput(
+            $plugin_output_new,
+            '<div class="alert alert-info"><strong>Extension LMS</strong><br/>' . _t('LMS_UPDATE_CONFIRM')
+            . ' <a class="btn btn-primary btn-sm" href="'
+            . htmlspecialchars($requestGuard->sign($this->Href('update', '', null, false)), ENT_QUOTES)
+            . '">' . _t('LMS_UPDATE_CONFIRM_BUTTON') . '</a></div>'
+        );
+    }
+
+    return;
+}
 
 $output = '';
 if ($learner && $learner->isAdmin()) {
     $output .= '<strong>Extension LMS</strong><br/>';
 
-    // if the OuiNon Lms list doesn't exist, create it
     if (!$this->LoadPage('ListeOuinonLms')) {
         $output .= 'ℹ️ Adding the <em>OuiNon Lms</em> list<br />';
-        // save the page with the list value
         $this->SavePage('ListeOuinonLms', OUINON_LIST_JSON);
-        // in case, there is already some triples for 'ListOuinonLms', delete them
         $this->DeleteTriple('ListeOuinonLms', 'http://outils-reseaux.org/_vocabulary/type', null);
-        // create the triple to specify this page is a list
         $this->InsertTriple('ListeOuinonLms', 'http://outils-reseaux.org/_vocabulary/type', 'liste', '', '');
         $output .= '✅ Done !<br />';
     } else {
         $output .= '✅ The <em>Ouinon Lms</em> list already exists.<br />';
     }
 
-    // test if the activite form exists, if not, install it
     checkAndAddForm(
         $output,
         $GLOBALS['wiki']->config['lms_config']['activity_form_id'],
@@ -195,7 +218,6 @@ if ($learner && $learner->isAdmin()) {
         $GLOBALS['wiki']->config['lms_config']['activity_form_id'],
         $this
     );
-    // test if the module form exists, if not, install it
     checkAndAddForm(
         $output,
         $GLOBALS['wiki']->config['lms_config']['module_form_id'],
@@ -207,7 +229,6 @@ if ($learner && $learner->isAdmin()) {
         $GLOBALS['wiki']->config['lms_config']['module_form_id'],
         $this
     );
-    // test if the course form exists, if not, install it
     checkAndAddForm(
         $output,
         $GLOBALS['wiki']->config['lms_config']['course_form_id'],
@@ -220,7 +241,6 @@ if ($learner && $learner->isAdmin()) {
         $this
     );
     if ($GLOBALS['wiki']->config['lms_config']['extra_activity_enabled'] ?? false) {
-        // test if the attendance sheet form exists, if not, install it
         checkAndAddForm(
             $output,
             $GLOBALS['wiki']->config['lms_config']['attendance_sheet_form_id'],
@@ -233,46 +253,6 @@ if ($learner && $learner->isAdmin()) {
             $this
         );
     }
-
-    // if the PageMenuLms page doesn't exist, create it with a default version
-    if (!$this->LoadPage('PageMenuLms')) {
-        $output .= 'ℹ️ Adding the <em>PageMenuLms</em> page<br />';
-        $this->SavePage(
-            'PageMenuLms',
-            '""<div style="margin-bottom: 5px; margin-left: 3px; font-size: 0.85em;">""'
-            . '{{button link="config/root_page" nobtn="1" icon="fas fa-door-open"}}""</span>'
-            . '<span style="float: right;">""{{button link="UserEntries" nobtn="1" text="Accès à mes fiches" '
-            . 'icon="far fa-clone"></i>"}}""</span></div>""{{coursemenu}}'
-        );
-        $output .= '✅ Done !<br />';
-    } else {
-        $output .= '✅ The <em>PageMenuLms</em> page already exists.<br />';
-    }
-
-    // if the ProgressDashboard page doesn't exist, create it with a default version
-    if (!$this->LoadPage('ProgressDashboard')) {
-        $output .= 'ℹ️ Adding the <em>ProgressDashboard</em> page<br />';
-        $this->SavePage(
-            'ProgressDashboard',
-            '{{progressdashboard}}'
-        );
-        $output .= '✅ Done !<br />';
-    } else {
-        $output .= '✅ The <em>ProgressDashboard</em> page already exists.<br />';
-    }
-
-    // if the LearnerDashboard page doesn't exist, create it with a default version
-    if (!$this->LoadPage('LearnerDashboard')) {
-        $output .= 'ℹ️ Adding the <em>LearnerDashboard</em> page<br />';
-        $this->SavePage(
-            'LearnerDashboard',
-            '{{learnerdashboard}}'
-        );
-        $output .= '✅ Done !<br />';
-    } else {
-        $output .= '✅ The <em>LearnerDashboard</em> page already exists.<br />';
-    }
-    // update Activity form
     $result = $GLOBALS['wiki']->Query(<<<SQL
     SELECT 1 FROM {$GLOBALS['wiki']->config['table_prefix']}nature WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
     SQL);
@@ -382,10 +362,6 @@ if ($learner && $learner->isAdmin()) {
     }
 }
 
-
-// update old 500* forms to new 120* forms
-// TODO : in a few releases delete this
-// activity_form_id: 1201
 $activities = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pages` WHERE body LIKE \'%"id_typeannonce":"5001"%\'');
 if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5001' && !empty($activities)) {
     $output .= 'ℹ️ Updating activities id from 5001 to 1201<br/>';
@@ -393,7 +369,6 @@ if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5001' && !empty
     $this->Query('DELETE FROM `'.$this->config['table_prefix'].'nature` WHERE bn_id_nature="5001"');
     $output .= '✅ Done !<br />';
 }
-// module_form_id: 1202
 $modules = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pages` WHERE body LIKE \'%"id_typeannonce":"5002"%\'');
 if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5002' && !empty($modules)) {
     $output .= 'ℹ️ Updating modules id from 5002 to 1202 and updating \'bf_active\' to \'bf_actif\' field<br/>';
@@ -403,7 +378,6 @@ if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5002' && !empty
     $this->Query('DELETE FROM `'.$this->config['table_prefix'].'nature` WHERE bn_id_nature="5002"');
     $output .= '✅ Done !<br />';
 }
-// course_form_id: 1203
 $courses = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pages` WHERE body LIKE \'%"id_typeannonce":"5003"%\'');
 if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5003' && !empty($courses)) {
     $output .= 'ℹ️ Updating courses id from 5003 to 1203 and updating \'bf_modules_libres\' to \'bf_scenarisation_modules\' field<br/>';
@@ -413,7 +387,6 @@ if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5003' && !empty
     $this->Query('DELETE FROM `'.$this->config['table_prefix'].'nature` WHERE bn_id_nature="5003"');
     $output .= '✅ Done !<br />';
 }
-// replace the action {{menuparcours}} by {{coursemenu}}
 $oldaction = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pages` WHERE latest = \'Y\' AND comment_on=\'\' AND body not LIKE \'{"%\' AND body LIKE \'%{{menuparcours%\'');
 if (!empty($oldaction)) {
     $output .= 'ℹ️ Updating {{menuparcours}} action to its successor {{coursemenu}}<br/>';
@@ -423,9 +396,4 @@ if (!empty($oldaction)) {
 
 $output .= '<hr />';
 
-// add the content before footer
-$plugin_output_new = str_replace(
-    '<!-- end handler /update -->',
-    $output . '<!-- end handler /update -->',
-    $plugin_output_new
-);
+addToUpdateOutput($plugin_output_new, $output);

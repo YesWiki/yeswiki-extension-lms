@@ -1,5 +1,6 @@
 <?php
 
+use YesWiki\Core\Service\RequestGuard;
 use YesWiki\Core\YesWikiAction;
 use YesWiki\Lms\Service\CourseManager;
 use YesWiki\Lms\Service\DateManager;
@@ -46,32 +47,33 @@ class QuizResultsAction extends YesWikiAction
         $this->quizManager = $this->getService(QuizManager::class);
         $this->dateManager = $this->getService(DateManager::class);
 
-        // reserved only to the admins
         $currentLearner = $this->learnerManager->getLearner();
         if (!$currentLearner || !$currentLearner->isAdmin()) {
             if (empty($this->arguments['calledBy'])) {
-                // not called from other action : display message
                 return $this->render("@templates/alert-message.twig", [
                     'type' => 'danger',
                     'message' => _t('ACLS_RESERVED_FOR_ADMINS') . ' ('.get_class($this).')'
                 ]);
             } else {
-                // called from other action : do nothing be quiet
                 return null;
             }
         }
 
-        // when called from other action and quiz_results_mode not set :
-        // do nothing be quiet to not change the behaviour of the parent action
         if (!empty($this->arguments['calledBy']) && empty($this->arguments['quiz_results_mode'])) {
             return null;
         }
 
-        // special mode for delete
+        $refusal = '';
         if ($this->arguments['quiz_results_mode'] == 'delete') {
-            $this->delete();
+            if ($this->getService(RequestGuard::class)->linkIsSigned($this->wiki->request)) {
+                $this->delete();
+            } else {
+                $refusal = $this->render('@templates/alert-message.twig', [
+                    'type' => 'danger',
+                    'message' => _t('CSRF_TOKEN_FAIL_ERROR'),
+                ]);
+            }
         }
-
 
         $rawResults = $this->quizManager->getQuizResults(
             $this->arguments['learner'],
@@ -104,7 +106,6 @@ class QuizResultsAction extends YesWikiAction
             $results = $this->quizManager->keepOnlyBestResult($results);
         }
         if (!$this->arguments['rawdata']) {
-            // put objects in results
             $coursesCached = [];
             $modulesCached = [];
             $activitiesCached = [];
@@ -148,7 +149,7 @@ class QuizResultsAction extends YesWikiAction
             }
         }
 
-        return $this->render(
+        return $refusal . $this->render(
             '@lms/quiz-results.twig',
             [
                 'results' => $results,
@@ -172,7 +173,6 @@ class QuizResultsAction extends YesWikiAction
             $this->arguments['quizId'],
             $this->arguments['log_time']
         );
-        // reset GET params
 
         foreach (['course','module','activity','quizId','learner','log_time','content','quiz_results_mode'] as $key) {
             if (!in_array($key, $this->arguments['urlParams'])) {

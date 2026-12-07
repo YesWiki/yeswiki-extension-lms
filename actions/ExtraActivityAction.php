@@ -1,5 +1,6 @@
 <?php
 
+use YesWiki\Core\Service\RequestGuard;
 use YesWiki\Core\YesWikiAction;
 use YesWiki\Lms\Service\CourseManager;
 use YesWiki\Lms\Service\ExtraActivityManager;
@@ -47,7 +48,6 @@ class ExtraActivityAction extends YesWikiAction
         $currentLearner = $this->learnerManager->getLearner();
         if (!$currentLearner || !$currentLearner->isAdmin()) {
             if (empty($this->arguments['calledBy'])) {
-                // reserved only to the admins
                 return $this->render("@templates/alert-message.twig", [
                     'type' => 'danger',
                     'message' => _t('ACLS_RESERVED_FOR_ADMINS') . ' (extraactivity)'
@@ -96,7 +96,6 @@ class ExtraActivityAction extends YesWikiAction
             $modules[$module->getTag()] = $module->getTitle();
         }
 
-        // the progresses we are going to process
         $this->progresses = $this->learnerManager->getProgressesForAllLearners($course);
         $learners = [];
         foreach ($this->progresses->getAllUsernames() as $username) {
@@ -158,8 +157,9 @@ class ExtraActivityAction extends YesWikiAction
      */
     private function remove(): string
     {
-        if ($this->arguments['confirm'] != 'yes') {
-            return $this->render(
+        $refusal = $this->unsignedConfirmation();
+        if ($this->arguments['confirm'] != 'yes' || $refusal !== '') {
+            return $refusal . $this->render(
                 '@lms/extra-activity-confirm.twig',
                 [
                     'message' => _t('LMS_EXTRA_ACTIVITY_REMOVE_LEARNER')
@@ -213,8 +213,9 @@ class ExtraActivityAction extends YesWikiAction
 
     private function delete(): string
     {
-        if ($this->arguments['confirm'] != 'yes') {
-            return $this->render(
+        $refusal = $this->unsignedConfirmation();
+        if ($this->arguments['confirm'] != 'yes' || $refusal !== '') {
+            return $refusal . $this->render(
                 '@lms/extra-activity-confirm.twig',
                 [
                     'message' => _t('LMS_EXTRA_ACTIVITY_DELETE') . '"' . $this->arguments['tag'] . '"',
@@ -255,5 +256,21 @@ class ExtraActivityAction extends YesWikiAction
                     ]);
             }
         }
+    }
+
+    /**
+     * The error to show when a confirmation link came without the session's token, or an empty string.
+     */
+    private function unsignedConfirmation(): string
+    {
+        if ($this->arguments['confirm'] != 'yes'
+            || $this->getService(RequestGuard::class)->linkIsSigned($this->wiki->request)) {
+            return '';
+        }
+
+        return $this->render('@templates/alert-message.twig', [
+            'type' => 'danger',
+            'message' => _t('CSRF_TOKEN_FAIL_ERROR'),
+        ]);
     }
 }

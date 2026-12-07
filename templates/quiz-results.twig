@@ -18,7 +18,7 @@
         <th>{{ _t('LMS_EXTRA_ACTIVITY_DATE') }}</th>
         <th>{{ _t('LMS_QUIZ_RESULTS') }}</th>
         <th>
-          <a href="{{ url({handler:handler,params:urlParams|merge({quiz_results_mode:'delete',urlParams:urlParams|keys|join(',')})}) }}"
+          <a href="{{ signedUrl(url({handler:handler,params:urlParams|merge({quiz_results_mode:'delete',urlParams:urlParams|keys|join(',')})})) }}"
             class="btn btn-danger btn-xs"
             title="{{  _t('LMS_QUIZ_DELETE_ALL') }}" 
             onclick="javascript:return confirm('{{ _t('LMS_QUIZ_DELETE_WARNING') ~ _t('LMS_QUIZ_DELETE_ALL') }}');">
@@ -49,7 +49,7 @@
             <td>{{ result.log_time }}</td>
             <td>{{ result.result ?? 0 }} %</td>
             <td>
-              <a href="{{ url({handler:handler,params:urlParams|merge({
+              <a href="{{ signedUrl(url({handler:handler,params:urlParams|merge({
                   quiz_results_mode:'delete',
                   course:result.course,
                   module:result.module,
@@ -58,7 +58,7 @@
                   learner:result.learner,
                   log_time:result.log_time,
                   urlParams:urlParams|keys|join(','),
-                  })}) }}"{% block deleteLine %}
+                  })})) }}"{% block deleteLine %}
                 class="btn btn-danger btn-xs"
                 title="{{  _t('LMS_QUIZ_DELETE') }}" 
                 onclick="javascript:return confirm('{{ _t('LMS_QUIZ_DELETE_WARNING') ~ _t('LMS_QUIZ_DELETE') }}');">
@@ -86,7 +86,7 @@
             <td>{{ displayDate(result.log_time) }}</td>
             <td>{{ result.result ?? 0 }} %</td>
             <td>
-              <a href="{{ url({handler:handler,params:urlParams|merge({
+              <a href="{{ signedUrl(url({handler:handler,params:urlParams|merge({
                   quiz_results_mode:'delete',
                   course:result.course.tag,
                   module:result.module.tag,
@@ -95,7 +95,7 @@
                   learner:result.learner.userName,
                   log_time:result.log_time|date(constant('YesWiki\\Lms\\Service\\DateManager::DATETIME_FORMAT')),
                   urlParams:urlParams|keys|join(','),
-                  })}) }}"{{ block('deleteLine') }}
+                  })})) }}"{{ block('deleteLine') }}
           </tr>
         {% endif %}
       {% endfor %}

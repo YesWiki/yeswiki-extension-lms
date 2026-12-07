@@ -1,13 +1,13 @@
 <div>
     {{ message|raw }}
-    <a href="{{ url({params: {
+    <a href="{{ signedUrl(url({params: {
         extra_activity_mode: mode,
         course: course,
         module: module,
         tag:tag,
         learner: learner,
         confirm:'yes',
-        debug: debug ? 'yes':null} }) }}"
+        debug: debug ? 'yes':null} })) }}"
       class="btn btn-danger btn-sm">
       {{ _t('YES') }}
     </a>
