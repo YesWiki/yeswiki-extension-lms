@@ -4,7 +4,7 @@ namespace YesWiki\Lms\Service;
 
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 
-/** The `lms_config` parameters, typed, each with the default config.yaml gives it. */
+/** The `lms_config` parameters, typed, each with the default config.php gives it. */
 class LmsConfig
 {
     private const DEFAULTS = [

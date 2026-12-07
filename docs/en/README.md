@@ -2,7 +2,9 @@
 
 A [YesWiki](https://yeswiki.net) extension that turns YesWiki into a learning management system.
 
-!> This is a YesWiki extension. It is not part of the officially maintained YesWiki core.
+::: warning
+This is a YesWiki extension. It is not part of the officially maintained YesWiki core.
+:::
 
 ## Install
 

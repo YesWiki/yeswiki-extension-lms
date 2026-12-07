@@ -2,7 +2,9 @@
 
 Une extension [YesWiki](https://yeswiki.net) qui fait de YesWiki une plateforme d'apprentissage (LMS : Learning Management System).
 
-!> Ceci est une extension de YesWiki. Elle ne fait pas partie du cœur officiellement maintenu de YesWiki.
+::: warning
+Ceci est une extension de YesWiki. Elle ne fait pas partie du cœur officiellement maintenu de YesWiki.
+:::
 
 ## Installation
 
