@@ -92,36 +92,47 @@ tags***bf_tags***Tags de description*** *** *** *** *** ***0*** ***Appuyer sur l
 acls*** + ***@admins***comments-closed***');
 
 /**
- * Check if a form exists and if not, add it to the nature table
- * @param $plugin_output_new the buffer in which to write
- * @param $formId the ID of the form
- * @param $formName the name of the form
- * @param $formeDescription the description of the form
- * @param $formTemplate the template which describe the fields of the form
+ * Creates the form when the wiki does not have it, and reports it in $plugin_output_new.
  */
 function checkAndAddForm(&$plugin_output_new, $formId, $formName, $formeDescription, $formTemplate)
 {
-    $result = $GLOBALS['wiki']->Query('SELECT 1 FROM ' . $GLOBALS['wiki']->config['table_prefix'] . 'nature WHERE bn_id_nature = '
-        . $formId . ' LIMIT 1');
-    if (mysqli_num_rows($result) == 0) {
-        $plugin_output_new .= 'ℹ️ Adding <em>' . $formName . '</em> form into <em>' . $GLOBALS['wiki']->config['table_prefix']
-            . 'nature</em> table.<br />';
-
-        $GLOBALS['wiki']->Query('INSERT INTO ' . $GLOBALS['wiki']->config['table_prefix'] . 'nature (`bn_id_nature` ,`bn_ce_i18n` ,'
-            . '`bn_label_nature` ,`bn_template` ,`bn_description` ,`bn_sem_context` ,`bn_sem_type` ,`bn_sem_use_template` ,'
-            . '`bn_condition`)'
-            . ' VALUES (' . $formId . ', \'fr-FR\', \'' . mysqli_real_escape_string(
-                $GLOBALS['wiki']->dblink,
-                $formName
-            ) . '\', \''
-            . mysqli_real_escape_string($GLOBALS['wiki']->dblink, $formTemplate) . '\', \''
-            . mysqli_real_escape_string($GLOBALS['wiki']->dblink, $formeDescription) . '\', \'\', \'\', 1, \'\')');
-
+    $formManager = $GLOBALS['wiki']->services->get(FormManager::class);
+    if (empty($formManager->getOne($formId))) {
+        $plugin_output_new .= 'ℹ️ Adding the <em>' . $formName . '</em> form.<br />';
+        $formManager->create([
+            'bn_id_nature' => $formId,
+            'bn_label_nature' => $formName,
+            'bn_template' => $formTemplate,
+            'bn_description' => $formeDescription,
+            'bn_condition' => '',
+        ]);
         $plugin_output_new .= '✅ Done !<br />';
     } else {
-        $plugin_output_new .= '✅ The <em>' . $formName . '</em> form already exists in the <em>' .
-            $GLOBALS['wiki']->config['table_prefix'] . 'nature</em> table.<br />';
+        $plugin_output_new .= '✅ The <em>' . $formName . '</em> form already exists.<br />';
     }
+}
+
+/**
+ * The template of the activity form in its current shape: reactions and comments are on by default, no longer asked by a list.
+ */
+function currentActivityTemplate(string $template): string
+{
+    $lines = [];
+    foreach (preg_split('/\r?\n/', $template) as $line) {
+        $cells = array_map('trim', explode('***', $line));
+        $filled = array_filter($cells, fn ($cell) => $cell !== '');
+        if ($cells[0] === 'liste' && ($cells[1] ?? '') === 'ListeOuinonLms' && in_array($cells[6] ?? '', ['bf_reactions', 'bf_commentaires'], true)) {
+            continue;
+        }
+        if ($filled === ['reactions', 'reactions']) {
+            $line = 'reactions***reactions*** *** *** ***oui*** *** *** *** ***';
+        } elseif ($filled === ['acls', '+', '@admins', 'comments-closed']) {
+            $line = 'acls*** + ***@admins*** + *** ***oui***bf_commentaires***1*** *** *** ***';
+        }
+        $lines[] = $line;
+    }
+
+    return implode("\r\n", $lines);
 }
 
 /**
@@ -139,13 +150,10 @@ function updateCommentAcl($formId, $wiki)
     $formManager = $wiki->services->get(FormManager::class);
     $form = $formManager->getOne($formId);
     if (!empty($form['bn_template'])) {
-        $formattedCatch = preg_quote('acls*** + ***@admins***@admins***', '/');
-        if (preg_match("/\n$formattedCatch/", $form['bn_template'])) {
-            $form['bn_template'] = str_replace(
-                'acls*** + ***@admins***@admins***',
-                'acls*** + ***@admins***comments-closed***',
-                $form['bn_template']
-            );
+        $count = 0;
+        $template = preg_replace('/^acls\*\*\* ?\+ ?\*\*\*@admins\*\*\*@admins\*\*\*/m', 'acls***+***@admins***comments-closed***', $form['bn_template'], -1, $count);
+        if ($count > 0) {
+            $form['bn_template'] = $template;
             $formManager->update($form);
             $entries = $entryManager->search([
                 'formsIds' => [$formId]
@@ -253,36 +261,14 @@ if ($learner && $learner->isAdmin()) {
             $this
         );
     }
-    $result = $GLOBALS['wiki']->Query(<<<SQL
-    SELECT 1 FROM {$GLOBALS['wiki']->config['table_prefix']}nature WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-    SQL);
-    if (mysqli_num_rows($result) != 0) {
-        $output .= 'ℹ️ Removing list for reactions activation in activities from 1201<br/>';
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "liste***ListeOuinonLms***Activer les réactions ?*** *** ***oui***bf_reactions*** ***0*** *** *** * *** * *** *** ***\n", '') 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "liste***ListeOuinonLms***Activer les réactions ?*** *** ***oui***bf_reactions*** ***0*** *** *** * *** * *** *** ***\r\n", '') 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "liste***ListeOuinonLms***Activer les réactions ?*** *** ***oui***bf_reactions*** ***0*** *** *** * *** * *** *** *** ***\n", '') 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "liste***ListeOuinonLms***Activer les réactions ?*** *** ***oui***bf_reactions*** ***0*** *** *** * *** * *** *** *** ***\r\n", '') 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , 'reactions***reactions*** *** *** *** *** *** *** *** ***', 'reactions***reactions*** *** *** ***oui*** *** *** *** ***') 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
+    $formManager = $this->services->get(FormManager::class);
+    $activityForm = $formManager->getOne($GLOBALS['wiki']->config['lms_config']['activity_form_id']);
+    if (!empty($activityForm)) {
+        $output .= 'ℹ️ Removing lists for reactions and comments activation in activities from 1201<br/>';
+        $template = currentActivityTemplate($activityForm['bn_template']);
+        if ($template !== preg_replace('/\r?\n/', "\r\n", $activityForm['bn_template'])) {
+            $formManager->update(['bn_template' => $template] + $activityForm);
+        }
         $this->Query(<<<SQL
         UPDATE `{$this->config['table_prefix']}pages` 
             SET `body`=REPLACE( `body` , '"listeListeOuinonLmsbf_reactions":"non"', '"reactions":"non"') 
@@ -295,57 +281,6 @@ if ($learner && $learner->isAdmin()) {
             WHERE `body` LIKE '%"id_typeannonce":"{$GLOBALS['wiki']->config['lms_config']['activity_form_id']}"%'
                AND `body` LIKE '%"listeListeOuinonLmsbf_reactions":"oui"%'
         SQL);
-        $output .= '✅ Done !<br />';
-
-        $output .= 'ℹ️ Removing list for comments activation in activities from 1201<br/>';
-        $strToCatch = 'liste***ListeOuinonLms***Activer les commentaires ?*** *** ***oui***bf_commentaires*** ***0*** *** *** * *** * *** *** ***';
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "$strToCatch\n", "") 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "$strToCatch\r\n", "") 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "$strToCatch ***\n", "") 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-        $this->Query(<<<SQL
-        UPDATE `{$this->config['table_prefix']}nature` 
-            SET `bn_template`=REPLACE( `bn_template` , "$strToCatch ***\r\n", "") 
-            WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-        SQL);
-
-        $strToCatchAcls = 'acls*** + ***@admins***comments-closed***';
-        $strForReplacementAcls = 'acls*** + ***@admins*** + *** ***oui***bf_commentaires***1*** *** *** ***';
-        for ($i = 0; $i < 7; $i++) {
-            $extra = str_repeat(' ***', $i);
-            $this->Query(<<<SQL
-            UPDATE `{$this->config['table_prefix']}nature` 
-                SET `bn_template`=REPLACE( `bn_template` , "$strToCatchAcls$extra\n", "$strForReplacementAcls\n") 
-                WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-            SQL);
-            $this->Query(<<<SQL
-            UPDATE `{$this->config['table_prefix']}nature` 
-                SET `bn_template`=REPLACE( `bn_template` , "$strToCatchAcls$extra\r\n", "$strForReplacementAcls\r\n") 
-                WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-            SQL);
-            $this->Query(<<<SQL
-            UPDATE `{$this->config['table_prefix']}nature` 
-                SET `bn_template`=REPLACE( `bn_template` , "$strToCatchAcls$extra \n", "$strForReplacementAcls\n") 
-                WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-            SQL);
-            $this->Query(<<<SQL
-            UPDATE `{$this->config['table_prefix']}nature` 
-                SET `bn_template`=REPLACE( `bn_template` , "$strToCatchAcls$extra \r\n", "$strForReplacementAcls\r\n") 
-                WHERE bn_id_nature = {$GLOBALS['wiki']->config['lms_config']['activity_form_id']} LIMIT 1
-            SQL);
-        }
-
         $this->Query(<<<SQL
         UPDATE `{$this->config['table_prefix']}pages` 
             SET `body`=REPLACE( `body` , '"listeListeOuinonLmsbf_commentaires":"non"', '"bf_commentaires":"non"') 
@@ -366,7 +301,7 @@ $activities = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pa
 if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5001' && !empty($activities)) {
     $output .= 'ℹ️ Updating activities id from 5001 to 1201<br/>';
     $this->Query('UPDATE `'.$this->config['table_prefix'].'pages` SET BODY=REPLACE( `body` , \'"id_typeannonce":"5001"\', \'"id_typeannonce":"1201"\') WHERE body LIKE \'%"id_typeannonce":"5001"%\'');
-    $this->Query('DELETE FROM `'.$this->config['table_prefix'].'nature` WHERE bn_id_nature="5001"');
+    $this->services->get(FormManager::class)->delete('5001');
     $output .= '✅ Done !<br />';
 }
 $modules = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pages` WHERE body LIKE \'%"id_typeannonce":"5002"%\'');
@@ -375,7 +310,7 @@ if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5002' && !empty
     $this->Query('UPDATE `'.$this->config['table_prefix'].'pages` SET BODY=REPLACE( `body` , \'checkboxfiche5001\', \'checkboxfiche1201bf_activites\') WHERE body LIKE \'%"id_typeannonce":"5002"%\'');
     $this->Query('UPDATE `'.$this->config['table_prefix'].'pages` SET BODY=REPLACE( `body` , \'listeListeOuinonLmsbf_active\', \'listeListeOuinonLmsbf_actif\') WHERE body LIKE \'%"id_typeannonce":"5002"%\'');
     $this->Query('UPDATE `'.$this->config['table_prefix'].'pages` SET BODY=REPLACE( `body` , \'"id_typeannonce":"5002"\', \'"id_typeannonce":"1202"\') WHERE body LIKE \'%"id_typeannonce":"5002"%\'');
-    $this->Query('DELETE FROM `'.$this->config['table_prefix'].'nature` WHERE bn_id_nature="5002"');
+    $this->services->get(FormManager::class)->delete('5002');
     $output .= '✅ Done !<br />';
 }
 $courses = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pages` WHERE body LIKE \'%"id_typeannonce":"5003"%\'');
@@ -384,7 +319,7 @@ if ($GLOBALS['wiki']->config['lms_config']['course_form_id'] != '5003' && !empty
     $this->Query('UPDATE `'.$this->config['table_prefix'].'pages` SET BODY=REPLACE( `body` , \'checkboxfiche5002\', \'checkboxfiche1202bf_modules\') WHERE body LIKE \'%"id_typeannonce":"5003"%\'');
     $this->Query('UPDATE `'.$this->config['table_prefix'].'pages` SET BODY=REPLACE( `body` , \'listeListeOuinonLmsbf_modules_libres\', \'listeListeOuinonLmsbf_scenarisation_modules\') WHERE body LIKE \'%"id_typeannonce":"5003"%\'');
     $this->Query('UPDATE `'.$this->config['table_prefix'].'pages` SET BODY=REPLACE( `body` , \'"id_typeannonce":"5003"\', \'"id_typeannonce":"1203"\') WHERE body LIKE \'%"id_typeannonce":"5003"%\'');
-    $this->Query('DELETE FROM `'.$this->config['table_prefix'].'nature` WHERE bn_id_nature="5003"');
+    $this->services->get(FormManager::class)->delete('5003');
     $output .= '✅ Done !<br />';
 }
 $oldaction = $this->LoadAll('SELECT * FROM `'.$this->config['table_prefix'].'pages` WHERE latest = \'Y\' AND comment_on=\'\' AND body not LIKE \'{"%\' AND body LIKE \'%{{menuparcours%\'');
