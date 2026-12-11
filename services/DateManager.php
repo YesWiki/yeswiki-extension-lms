@@ -40,7 +40,6 @@ class DateManager
                 $durationString
             )->cascade();
         } catch (Exception $e) {
-            //error_log("Error by parsing the interval. The format '00:00:00' is expected but '$durationString' is given");
             return null;
         }
     }
@@ -48,21 +47,17 @@ class DateManager
     public function createDatetimeFromString(string $dateStr): ?Carbon
     {
         $date = Carbon::createFromFormat(self::DATETIME_FORMAT, $dateStr);
-        // TODO manage the timezone
         if (!$date) {
-            //error_log("Error by parsing the date. The format 'Y-m-d H:i:s' is expected but '$dateStr' is given");
             return null;
         }
         $date->locale($GLOBALS['prefered_language']);
         return $date;
     }
 
+    /** The duration as hours, minutes and seconds, with days counted in hours (25:05:00). */
     public function formatTimeWithColons(CarbonInterval $duration): string
     {
-        // create new CarbonInterval to set total hours without cascade
-        // difference between 2021-01-01 00:00:00 and 2021-01-02 01:05:00 should give 25:05:00
-        // whereas $duration->format(self::TIME_FORMAT_WITH_COLONS) gives 01:05:00
-        return CarbonInterval::hours($duration->totalHours)
+        return CarbonInterval::hours((int)floor($duration->totalHours))
             ->minutes($duration->minutes)
             ->seconds($duration->seconds)
             ->format(self::TIME_FORMAT_WITH_COLONS);
